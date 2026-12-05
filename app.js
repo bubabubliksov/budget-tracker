@@ -73,7 +73,7 @@ function seedData() {
       rule('grok', 'world', 'world_s1'), rule('fk moto', 'world', 'world_s0'), rule('зарплата', 'inc_salary'),
     ],
     budgets: {},
-    settings: { showAccounts: false },
+    settings: { showAccounts: false, amountInput: 'phone' },
   };
 }
 
@@ -96,7 +96,7 @@ function migrate(d) {
   d.accounts = Array.isArray(d.accounts) && d.accounts.length ? d.accounts : base.accounts;
   if (!d.accounts.find(a => a.id === 'main')) d.accounts.unshift(base.accounts[0]);
   d.debts = d.debts || []; d.rules = d.rules || []; d.budgets = d.budgets || {};
-  d.settings = Object.assign({ showAccounts: false }, d.settings || {});
+  d.settings = Object.assign({ showAccounts: false, amountInput: 'phone' }, d.settings || {});
   d.tags = Array.isArray(d.tags) ? d.tags : [];
   d.tx.forEach(x => {
     if (!Array.isArray(x.tags)) x.tags = x.tag ? [x.tag] : [];
@@ -564,6 +564,14 @@ let installEvt = null;
 function renderMore() {
   const item = (act, ic, t, s = '') => `<button class="li" data-act="${act}"><span class="ic">${ic}</span><span class="t"><b>${t}</b>${s ? `<small>${s}</small>` : ''}</span><span class="ar">›</span></button>`;
   return hero('Ещё') + `<div class="pad"><div class="list">
+    <div class="li" style="flex-direction:column;align-items:stretch;gap:8px;min-height:auto;padding:12px 14px">
+      <span class="t"><b>Ввод суммы</b><small>клавиатура телефона открывается сразу на сумме, категории остаются на экране</small></span>
+      <div class="tabs" style="margin:0">
+        <button class="${usePhoneKb() ? 'on' : ''}" data-act="amt-mode" data-v="phone">Клавиатура телефона</button>
+        <button class="${usePhoneKb() ? '' : 'on'}" data-act="amt-mode" data-v="pad">Своя цифровая</button>
+      </div>
+    </div>
+  </div></div><div class="pad"><div class="list">
     ${item('m-cats', '🗂️', 'Категории', 'иконки, цвета, подкатегории')}
     ${item('m-tags', '🎯', 'Цели', `${(S.tags || []).length} целей — отдельно от категории: Жена, дети, Kawasaki, гараж…`)}
     ${item('m-accs', '👛', 'Счета и переводы', S.settings.showAccounts ? 'включены' : 'скрыты — всё на «Общем» счёте')}
@@ -579,50 +587,158 @@ function renderMore() {
     ${item('m-demo', '🧪', 'Демо-данные', 'заменит все данные примером')}
     ${item('m-wipe', '🗑️', 'Стереть все данные', 'вернуть начальные категории')}
   </div></div>
-  <div class="hint" style="margin:14px 22px">Данные хранятся только на этом устройстве (localStorage). Делай резервную копию — например, раз в неделю.<br>Бюджет v2.1 · ${S.tx.length} операций</div>
+  <div class="hint" style="margin:14px 22px">Данные хранятся только на этом устройстве (localStorage). Делай резервную копию — например, раз в неделю.<br>Бюджет v2.2 · ${S.tx.length} операций</div>
   <input type="file" id="restore-file" accept=".json,application/json" hidden>`;
 }
 
 /* ---------- quick add ---------- */
 let qa = null;
+const usePhoneKb = () => (S.settings.amountInput || 'phone') !== 'pad';
+function formatAmtDisplay(amount) {
+  if (!amount) return '';
+  const [i, d] = String(amount).split('.');
+  const ig = (i || '0').replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0');
+  if (d !== undefined) return ig + ',' + d;
+  if (String(amount).endsWith('.')) return ig + ',';
+  return ig;
+}
+function parseAmtInput(raw) {
+  let s = String(raw || '').replace(/\s|\u00a0/g, '');
+  s = s.replace(/[−–—]/g, '-').replace(/[^0-9,.]/g, '');
+  const lc = s.lastIndexOf(','), ld = s.lastIndexOf('.');
+  if (lc >= 0 && ld >= 0) s = lc > ld ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
+  else if (lc >= 0) s = s.replace(',', '.');
+  const trailing = /\.$/.test(s);
+  const parts = s.split('.');
+  let intp = parts[0] || '';
+  if (intp.length > 1) intp = intp.replace(/^0+(?=\d)/, '');
+  if (intp.replace(/^0$/, '').length > 10) intp = intp.slice(0, 10);
+  let dec = parts[1] !== undefined ? parts[1].slice(0, 2) : undefined;
+  let amount = intp;
+  if (dec !== undefined) amount += '.' + dec;
+  else if (trailing) amount += '.';
+  if (amount === '.' || amount === '') amount = '';
+  return amount;
+}
+function syncAmtWidth(el) {
+  const n = Math.max(1, (el.value || el.placeholder || '0').length);
+  el.style.width = (n + 0.6) + 'ch';
+}
+function onAmtInput(e) {
+  const el = e.target;
+  const caret = el.selectionStart;
+  const left = el.value.slice(0, caret);
+  const dLeft = (left.match(/\d/g) || []).length;
+  const sepLeft = /[,.]/.test(left);
+  const sepIsLast = /[,.]$/.test(left);
+  qa.amount = parseAmtInput(el.value);
+  const disp = formatAmtDisplay(qa.amount);
+  el.value = disp;
+  let pos = disp.length, seen = 0;
+  for (let i = 0; i < disp.length; i++) {
+    if (/\d/.test(disp[i])) {
+      seen++;
+      if (seen >= dLeft && !(sepLeft && !sepIsLast && seen === dLeft)) { pos = i + 1; if (seen >= dLeft) break; }
+    }
+    if (sepIsLast && /[,.]/.test(disp[i]) && seen >= dLeft) { pos = i + 1; break; }
+  }
+  if (sepIsLast && /[,.]$/.test(disp)) pos = disp.length;
+  try { el.setSelectionRange(pos, pos); } catch (err) {}
+  syncAmtWidth(el);
+  el.classList.toggle('ph', !qa.amount);
+  const btn = $('#qa-save'); if (btn) btn.disabled = !(parseFloat(qa.amount) > 0);
+}
+function paintAmount() {
+  const am = $('#qa-amt'); if (!am || !qa) return;
+  const phone = am.tagName === 'INPUT';
+  am.classList.toggle('ph', !qa.amount);
+  am.classList.remove('expense', 'income', 'transfer');
+  am.classList.add(qa.type);
+  if (phone) {
+    if (document.activeElement !== am) {
+      am.value = formatAmtDisplay(qa.amount);
+      syncAmtWidth(am);
+    }
+    const btn = $('#qa-save'); if (btn) btn.disabled = !(parseFloat(qa.amount) > 0);
+  } else {
+    am.innerHTML = (qa.amount ? formatAmtDisplay(qa.amount) : '0') + '<span>₽</span>';
+  }
+}
+function syncViewport() {
+  const vv = window.visualViewport;
+  const vh = vv ? vv.height : window.innerHeight;
+  const vt = vv ? vv.offsetTop : 0;
+  const kb = Math.max(0, window.innerHeight - vt - vh);
+  document.documentElement.style.setProperty('--kb', kb + 'px');
+  const box = $('#qa');
+  if (box) {
+    box.style.top = vt + 'px';
+    box.style.height = vh + 'px';
+    box.style.bottom = 'auto';
+  }
+  const panel = $('.sheet-panel');
+  if (panel && $('#sheet') && $('#sheet').classList.contains('open')) {
+    panel.style.bottom = kb + 'px';
+    panel.style.maxHeight = vh + 'px';
+  }
+}
 function openQA(o = {}) {
   const t = o.edit;
   qa = t ? { mode: 'edit', id: t.id, ts: t.ts, type: t.type, amount: String(t.amount), cat: t.cat || null, sub: t.sub || null, date: t.date, note: t.note || '', acc: t.acc, to: t.to || null, tags: tagsOf(t).slice() }
     : { mode: 'new', type: o.type || 'expense', amount: o.amount ? String(o.amount) : '', cat: o.cat || null, sub: o.sub || null, date: iso(new Date()), note: '', acc: null, to: null, tags: (o.tags || []).slice() };
   if (qa.mode === 'new' && (qa.cat || qa.sub)) applyAutoTag(qa.cat, qa.sub);
   if (qa.type === 'transfer' && !qa.to) setTransferDefaults();
-  $('#qa-root').innerHTML = `<div class="qa" id="qa">
-    <div class="qa-top"><button class="x" data-act="qa-close" aria-label="Закрыть">✕</button><div class="seg" id="qa-tabs"></div><button class="x" id="qa-del" data-act="qa-del" aria-label="Удалить">🗑</button></div>
-    <div class="qa-amt" id="qa-amt"></div>
-    <div class="qa-meta"><div class="chips" id="qa-chips"></div><div class="chips tags" id="qa-tags"></div><input class="input note" id="qa-note" placeholder="Заметка (необязательно)" maxlength="200" enterkeyhint="done"></div>
-    <div class="qa-grid" id="qa-grid"></div>
-    <div class="keypad">${['1','2','3'].map(k => `<button data-act="key" data-k="${k}">${k}</button>`).join('')}<button class="k-del" data-act="key" data-k="del" aria-label="Стереть">⌫</button>
+  const phone = usePhoneKb();
+  const amt = phone
+    ? `<div class="qa-amt-wrap"><div class="qa-amt-inner"><input class="qa-amt" id="qa-amt" type="text" inputmode="decimal" enterkeyhint="done" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="0" aria-label="Сумма"><span class="qa-rub">₽</span></div></div>`
+    : `<div class="qa-amt" id="qa-amt"></div>`;
+  const foot = phone
+    ? `<div class="qa-bar"><button class="btn primary block" data-act="qa-ok" id="qa-save" disabled>Сохранить</button></div>`
+    : `<div class="keypad">${['1','2','3'].map(k => `<button data-act="key" data-k="${k}">${k}</button>`).join('')}<button class="k-del" data-act="key" data-k="del" aria-label="Стереть">⌫</button>
       ${['4','5','6'].map(k => `<button data-act="key" data-k="${k}">${k}</button>`).join('')}<button class="k-ok" data-act="qa-ok" aria-label="Сохранить">✓</button>
       ${['7','8','9'].map(k => `<button data-act="key" data-k="${k}">${k}</button>`).join('')}
-      <button data-act="key" data-k=",">,</button><button data-act="key" data-k="0">0</button><button data-act="key" data-k="00">00</button></div></div>`;
+      <button data-act="key" data-k=",">,</button><button data-act="key" data-k="0">0</button><button data-act="key" data-k="00">00</button></div>`;
+  $('#qa-root').innerHTML = `<div class="qa ${phone ? 'phone' : 'pad'}" id="qa">
+    <div class="qa-top"><button class="x" data-act="qa-close" aria-label="Закрыть">✕</button><div class="seg" id="qa-tabs"></div><button class="x" id="qa-del" data-act="qa-del" aria-label="Удалить">🗑</button></div>
+    ${amt}
+    <div class="qa-scroll">
+      <div class="qa-meta"><div class="chips" id="qa-chips"></div><div class="chips tags" id="qa-tags"></div><input class="input note" id="qa-note" placeholder="Заметка (необязательно)" maxlength="200" enterkeyhint="done"></div>
+      <div class="qa-grid" id="qa-grid"></div>
+    </div>
+    ${foot}</div>`;
   $('#qa-note').value = qa.note;
+  const inp = $('#qa-amt');
+  if (inp && inp.tagName === 'INPUT') {
+    inp.addEventListener('input', onAmtInput);
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } });
+  }
   document.body.classList.add('qa-open', 'noscroll');
+  syncViewport();
   updateQA();
+  // Фокус синхронно в том же обработчике жеста «+» / правки / платежа — иначе системная клавиатура на Android не всплывёт.
+  if (phone && inp) inp.focus();
 }
-function closeQA() { $('#qa-root').innerHTML = ''; qa = null; document.body.classList.remove('qa-open'); if (!sheetStack.length) document.body.classList.remove('noscroll'); }
+function closeQA() {
+  $('#qa-root').innerHTML = '';
+  qa = null;
+  document.body.classList.remove('qa-open');
+  if (!sheetStack.length) document.body.classList.remove('noscroll');
+  document.documentElement.style.setProperty('--kb', '0px');
+  const panel = $('.sheet-panel');
+  if (panel) { panel.style.bottom = ''; panel.style.maxHeight = ''; }
+}
 function setTransferDefaults() {
   const has = id => S.accounts.some(a => a.id === id);
   qa.acc = qa.acc || (has('vtb') ? 'vtb' : 'main');
   qa.to = has('yandex') ? 'yandex' : (S.accounts.find(a => a.id !== qa.acc) || {}).id;
 }
-function amountText() {
-  const [i, d] = qa.amount.split('.');
-  const ig = (i || '0').replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0');
-  return ig + (d !== undefined ? ',' + d : '');
-}
+function amountText() { return formatAmtDisplay(qa.amount) || '0'; }
 function updateQA() {
   if (!qa) return;
   const tabs = [['expense', 'Расход'], ['income', 'Доход']];
   if (S.settings.showAccounts || qa.type === 'transfer') tabs.push(['transfer', 'Перевод']);
   $('#qa-tabs').innerHTML = tabs.map(t => `<button class="${t[0]} ${qa.type === t[0] ? 'on' : ''}" data-act="qa-type" data-t="${t[0]}">${t[1]}</button>`).join('');
-  const am = $('#qa-amt');
-  am.className = 'qa-amt ' + qa.type + (qa.amount ? '' : ' ph');
-  am.innerHTML = (qa.amount ? amountText() : '0') + '<span>₽</span>';
+  paintAmount();
   $('#qa-del').style.visibility = qa.mode === 'edit' ? 'visible' : 'hidden';
   const today = iso(new Date()), yest = iso(new Date(Date.now() - 864e5));
   const other = qa.date !== today && qa.date !== yest;
@@ -648,7 +764,7 @@ const tile = (act, id, n, on, extra = '') => `<button class="tile ${on ? 'on' : 
 function qaGrid() {
   if (qa.type === 'transfer') {
     const t = (act, cur) => S.accounts.map(a => tile(act, a.id, { name: a.name, icon: a.icon, color: '#6aa9ff' }, cur === a.id)).join('');
-    return `<div class="tgroup">Откуда</div>${t('qa-from', qa.acc)}<div class="tgroup">Куда</div>${t('qa-to', qa.to)}<div class="tgroup" style="text-transform:none">Перевод между счетами — это не расход. Нажми ✓, чтобы сохранить.</div>`;
+    return `<div class="tgroup">Откуда</div>${t('qa-from', qa.acc)}<div class="tgroup">Куда</div>${t('qa-to', qa.to)}<div class="tgroup" style="text-transform:none">Перевод между счетами — это не расход. Нажми «Сохранить».</div>`;
   }
   if (qa.type === 'income') return tops('income').map(c => tile('qa-cat', c.id, c, qa.cat === c.id)).join('');
   if (qa.cat && cat(qa.cat)) {
@@ -670,7 +786,7 @@ function qaKey(k) {
   qa.amount = a; updateQA();
 }
 function qaFail(msg) {
-  const am = $('#qa-amt'); am.classList.remove('shake'); void am.offsetWidth; am.classList.add('shake');
+  const am = $('.qa-amt-wrap') || $('#qa-amt'); am.classList.remove('shake'); void am.offsetWidth; am.classList.add('shake');
   if (navigator.vibrate) navigator.vibrate(60);
   toast(msg);
 }
@@ -1170,6 +1286,7 @@ function act(a, el) {
     case 'ce-open': { const ce = ceCurrent(); if (!ceCommit(ce)) break; openCatEditor(Object.assign({}, cat(id))); break; }
     case 'ce-up': case 'ce-down': { const ce = ceCurrent(); if (!ceCommit(ce)) break; moveCat(id, a === 'ce-up' ? -1 : 1); refreshSheet(); break; }
     case 'ce-del': { const ce = ceCurrent(); if (deleteCat(ce.id)) popSheet(); break; }
+    case 'amt-mode': S.settings.amountInput = el.dataset.v === 'pad' ? 'pad' : 'phone'; save(); render(); break;
     case 'm-accs': openSheet(accsSheet); break;
     case 'acc-open': openSheet(accSheet(id)); break;
     case 'acc-new': openSheet(accSheet(null)); break;
@@ -1279,7 +1396,7 @@ document.addEventListener('input', e => { if (e.target.id === 'qa-note' && qa) q
 document.addEventListener('keydown', e => {
   if (!qa) { if (e.key === 'Escape' && sheetStack.length) closeSheet(); return; }
   if (e.key === 'Escape') { closeQA(); return; }
-  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') { if (e.key === 'Enter' && e.target.id === 'qa-note') e.target.blur(); return; }
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') { if (e.key === 'Enter' && (e.target.id === 'qa-note' || e.target.id === 'qa-amt')) { e.preventDefault(); e.target.blur(); } return; }
   if (/^[0-9]$/.test(e.key) || e.key === ',' || e.key === '.') qaKey(e.key);
   else if (e.key === 'Backspace') qaKey('del');
   else if (e.key === 'Enter') qaSave(qa.cat, qa.sub);
@@ -1292,7 +1409,7 @@ const params = new URLSearchParams(location.search);
 if (params.get('demo') === '1' && !S.tx.length) loadDemo();
 if (params.get('screen')) ui.screen = params.get('screen');
 render();
-window.__budget = { get state() { return S; }, loadDemo, render, ui, migrate, seedData };
+window.__budget = { get state() { return S; }, loadDemo, render, ui, migrate, seedData, usePhoneKb, openQA, parseAmtInput, formatAmtDisplay };
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   navigator.serviceWorker.register('sw.js').catch(e => console.warn('SW:', e));
 }
