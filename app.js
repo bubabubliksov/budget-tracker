@@ -20,7 +20,6 @@ const kfmt = n => n >= 1e6 ? (n / 1e6).toFixed(1).replace('.', ',') + 'м' : n >
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const validColor = c => /^#[0-9a-f]{6}$/i.test(c || '') ? c : '#94a3b8';
 const tint = c => validColor(c) + '2e';
-
 /* ---------- seed ---------- */
 function mix(hex, f) {
   const n = parseInt(validColor(hex).slice(1), 16);
@@ -29,30 +28,87 @@ function mix(hex, f) {
   [r, g, b] = [r, g, b].map(x => Math.round(x + (t - x) * p));
   return '#' + [r, g, b].map(x => x.toString(16).padStart(2, '0')).join('');
 }
-const SEED_EXP = [
-  { id: 'market', name: 'Маркетплейс', icon: '🛍️', color: '#a855f7', subs: [['Повседневное','🧻','еда, ножи, салфетки'],['Электроника','🔌'],['Одежда','👕'],['Спорт','🏋️']] },
-  { id: 'shops', name: 'Магазины', icon: '🛒', color: '#22c55e', subs: [['Продукты','🥦'],['Кофе','☕'],['Шаурма/фастфуд','🌯']] },
-  { id: 'wife', name: 'Жена', hint: 'переводы', icon: '👩', color: '#ec4899', subs: [['Аптека','💊'],['Продукты','🥦'],['Подарки','🎁'],['Переводы/прочее','💸']] },
-  { id: 'kids', name: 'Дети', icon: '🧒', color: '#f59e0b', subs: [['Артём','👦','Рязань'],['Саша и Маша','👧','Москва']] },
-  { id: 'family', name: 'Семья', hint: 'мама, бабушка', icon: '👵', color: '#14b8a6', subs: [['Аптека','💊'],['Продукты','🥦'],['Подарки','🎁'],['Прочее','📦']] },
-  { id: 'office', name: 'Офис', hint: 'командировка', icon: '🏢', color: '#3b82f6', subs: [['Канцелярка','📎'],['Бытовые приборы','🧰'],['Еда/кофейня','🥐']] },
-  { id: 'bills', name: 'Обязательные платежи', icon: '📅', color: '#ef4444', subs: [['МТС','📱'],['Интернет','🌐'],['Алименты','⚖️','', 'vtb']] },
-  { id: 'world', name: 'Плати по миру / Цифровые', icon: '🌍', color: '#06b6d4', subs: [['FK Мото','🏍️'],['Grok','🤖']] },
-  { id: 'debts', name: 'Долги и кредиты', icon: '🏦', color: '#f97316', subs: [['Ozon','📦','', '', 'd_ozon', 'debts_ozon'],['Сплит','💳','', '', 'd_split', 'debts_split']] },
-  { id: 'other', name: 'Прочее', icon: '📦', color: '#94a3b8', subs: [] },
-];
-function seedData() {
-  const cats = [];
-  SEED_EXP.forEach(c => {
-    cats.push({ id: c.id, name: c.name, hint: c.hint || '', icon: c.icon, color: c.color, parent: null, type: 'expense', acc: '' });
-    c.subs.forEach((s, i) => cats.push({ id: s[5] || `${c.id}_s${i}`, name: s[0], hint: s[2] || '', icon: s[1], color: mix(c.color, (i - (c.subs.length - 1) / 2) * 0.14), parent: c.id, type: 'expense', acc: s[3] || '', debtId: s[4] || undefined }));
-  });
-  cats.push({ id: 'inc_salary', name: 'Зарплата ВТБ', hint: '', icon: '💼', color: '#22c55e', parent: null, type: 'income', acc: 'vtb' });
-  cats.push({ id: 'inc_other', name: 'Прочий доход', hint: '', icon: '💰', color: '#eab308', parent: null, type: 'income', acc: '' });
-  const rule = (kw, cat, sub) => ({ id: uid() + kw.length + Math.random().toString(36).slice(2, 4), kw, cat, sub: sub || '' });
+
+/* ---------- модель v3: три независимых списка ---------- */
+const DIMS = {
+  who:    { field: 'whoId',   title: 'На кого', all: 'Все «На кого»',  fb: 'who_me' },
+  where:  { field: 'whereId', title: 'Где',     all: 'Все «Где»',      fb: 'where_other' },
+  what:   { field: 'whatId',  title: 'На что',  all: 'Все «На что»',   fb: 'what_other' },
+  income: { field: 'incId',   title: 'Доходы',  all: 'Все источники',  fb: 'inc_other' },
+};
+const DIM_ORDER = ['who', 'where', 'what'];
+const BK_KEY = 'budget-tracker-backup-pre-v3';
+const mkItem = (id, name, icon, color, o) => Object.assign({ id, name, hint: '', icon, color }, o || {});
+
+/* ---------- storage ---------- */
+let S;
+function seedDims() {
   return {
-    version: 2,
-    cats,
+    who: [
+      mkItem('who_me', 'Я', '🧑', '#22c55e', { first: true, locked: true }),
+      mkItem('who_wife', 'Жена', '👩', '#ec4899'),
+      mkItem('who_artem', 'Артём', '👦', '#f59e0b', { hint: 'Рязань' }),
+      mkItem('who_sasha', 'Саша и Маша', '👧', '#eab308', { hint: 'Москва' }),
+      mkItem('who_family', 'Родители', '👵', '#14b8a6'),
+      mkItem('who_home', 'Дом', '🏠', '#3b82f6'),
+      mkItem('who_garage', 'Гараж', '🛠️', '#f97316'),
+      mkItem('who_kawa', 'Kawasaki', '🏍️', '#ef4444'),
+      mkItem('who_trip', 'Командировка', '🧳', '#6366f1', { last: true }),
+    ],
+    where: [
+      mkItem('where_market', 'Маркетплейс', '🛍️', '#a855f7', { hint: 'Ozon, WB' }),
+      mkItem('where_shops', 'Магазины', '🛒', '#22c55e'),
+      mkItem('where_cafe', 'Кафе и кофейни', '☕', '#f59e0b'),
+      mkItem('where_pharm', 'Аптека', '💊', '#10b981'),
+      mkItem('where_world', 'Плати по миру', '🌍', '#06b6d4'),
+      mkItem('where_transfer', 'Перевод', '💸', '#ec4899', { hint: 'человеку' }),
+      mkItem('where_bills', 'Обязательные платежи', '📅', '#ef4444'),
+      mkItem('where_other', 'Прочее', '📦', '#94a3b8', { locked: true }),
+    ],
+    what: [
+      mkItem('what_food', 'Продукты', '🥦', '#22c55e', { defWhere: 'where_shops' }),
+      mkItem('what_daily', 'Повседневное', '🧻', '#a855f7', { hint: 'ножи, салфетки', defWhere: 'where_market' }),
+      mkItem('what_coffee', 'Кофе', '☕', '#f59e0b', { defWhere: 'where_cafe' }),
+      mkItem('what_fast', 'Еда вне дома/шаурма', '🌯', '#f97316', { defWhere: 'where_cafe' }),
+      mkItem('what_electronics', 'Электроника', '🔌', '#3b82f6', { defWhere: 'where_market' }),
+      mkItem('what_clothes', 'Одежда', '👕', '#ec4899', { defWhere: 'where_market' }),
+      mkItem('what_sport', 'Спорт', '🏋️', '#14b8a6', { defWhere: 'where_market' }),
+      mkItem('what_meds', 'Лекарства', '💊', '#10b981', { defWhere: 'where_pharm' }),
+      mkItem('what_gifts', 'Подарки', '🎁', '#eab308', { defWhere: 'where_shops' }),
+      mkItem('what_parts', 'Запчасти и масло', '⚙️', '#ef4444', { defWhere: 'where_market' }),
+      mkItem('what_tools', 'Инструмент', '🧰', '#6366f1', { defWhere: 'where_market' }),
+      mkItem('what_stationery', 'Канцелярка', '📎', '#84cc16', { defWhere: 'where_shops' }),
+      mkItem('what_appliances', 'Бытовая техника', '📺', '#06b6d4', { defWhere: 'where_market' }),
+      mkItem('what_mts', 'МТС', '📱', '#ef4444', { defWhere: 'where_bills' }),
+      mkItem('what_internet', 'Интернет', '🌐', '#3b82f6', { defWhere: 'where_bills' }),
+      mkItem('what_subs', 'Подписки', '📲', '#06b6d4', { hint: 'FK Мото, Grok', defWhere: 'where_world' }),
+      mkItem('what_alimony', 'Алименты', '⚖️', '#a855f7', { defWhere: 'where_bills', acc: 'vtb' }),
+      mkItem('what_debt', 'Платёж по долгу', '🏦', '#f97316', { hint: 'Ozon, Сплит', defWhere: 'where_bills', debt: true, locked: true }),
+      mkItem('what_other', 'Прочее', '📦', '#94a3b8', { locked: true }),
+    ],
+    income: [
+      mkItem('inc_salary', 'Зарплата ВТБ', '💼', '#22c55e', { acc: 'vtb' }),
+      mkItem('inc_other', 'Прочий доход', '💰', '#eab308', { locked: true }),
+    ],
+  };
+}
+function seedRules() {
+  const R = (kw, whereId, whatId, incId) => ({ id: uid() + kw.length + Math.random().toString(36).slice(2, 4), kw, whereId: whereId || '', whatId: whatId || '', incId: incId || '' });
+  return [
+    R('ozon', 'where_market'), R('wildberries', 'where_market'), R('вайлдберриз', 'where_market'), R('яндекс маркет', 'where_market'),
+    ...['пятерочка', 'пятёрочка', 'магнит', 'перекресток', 'вкусвилл', 'ашан'].map(k => R(k, 'where_shops', 'what_food')),
+    R('coffee', 'where_cafe', 'what_coffee'), R('кофе', 'where_cafe', 'what_coffee'),
+    ...['шаурма', 'kfc', 'burger', 'макдоналдс'].map(k => R(k, 'where_cafe', 'what_fast')),
+    R('аптек', 'where_pharm', 'what_meds'),
+    R('мтс', 'where_bills', 'what_mts'), R('mts', 'where_bills', 'what_mts'), R('алимент', 'where_bills', 'what_alimony'),
+    R('grok', 'where_world', 'what_subs'), R('fk moto', 'where_world', 'what_subs'),
+    R('зарплата', '', '', 'inc_salary'),
+  ];
+}
+function seedData() {
+  return {
+    version: 3,
+    dims: seedDims(),
     accounts: [
       { id: 'main', name: 'Общий', icon: '👛', initial: 0, note: '' },
       { id: 'vtb', name: 'ВТБ', icon: '🏦', initial: 0, note: 'зарплатная карта' },
@@ -60,111 +116,162 @@ function seedData() {
       { id: 'cash', name: 'Наличные', icon: '💵', initial: 0, note: '' },
     ],
     debts: [
-      { id: 'd_ozon', name: 'Ozon', icon: '📦', initial: 0, sub: 'debts_ozon' },
-      { id: 'd_split', name: 'Сплит', icon: '💳', initial: 0, sub: 'debts_split' },
+      { id: 'd_ozon', name: 'Ozon', icon: '📦', initial: 0 },
+      { id: 'd_split', name: 'Сплит', icon: '💳', initial: 0 },
     ],
-    tags: seedTags(),
     tx: [],
-    rules: [
-      rule('ozon', 'market'), rule('wildberries', 'market'), rule('вайлдберриз', 'market'), rule('яндекс маркет', 'market'),
-      rule('пятерочка', 'shops', 'shops_s0'), rule('пятёрочка', 'shops', 'shops_s0'), rule('магнит', 'shops', 'shops_s0'), rule('перекресток', 'shops', 'shops_s0'), rule('вкусвилл', 'shops', 'shops_s0'), rule('ашан', 'shops', 'shops_s0'),
-      rule('coffee', 'shops', 'shops_s1'), rule('кофе', 'shops', 'shops_s1'), rule('шаурма', 'shops', 'shops_s2'), rule('kfc', 'shops', 'shops_s2'), rule('burger', 'shops', 'shops_s2'), rule('макдоналдс', 'shops', 'shops_s2'),
-      rule('мтс', 'bills', 'bills_s0'), rule('mts', 'bills', 'bills_s0'), rule('алимент', 'bills', 'bills_s2'),
-      rule('grok', 'world', 'world_s1'), rule('fk moto', 'world', 'world_s0'), rule('зарплата', 'inc_salary'),
-    ],
+    rules: seedRules(),
     budgets: {},
     settings: { showAccounts: false, amountInput: 'phone' },
   };
 }
 
-/* ---------- storage ---------- */
-let S;
-function seedTags() {
-  return [
-    { id: 'tag_wife', name: 'Жена', hint: '', icon: '👩', color: '#ec4899' },
-    { id: 'tag_artem', name: 'Артём', hint: 'Рязань', icon: '👦', color: '#f59e0b' },
-    { id: 'tag_sasha', name: 'Саша и Маша', hint: 'Москва', icon: '👧', color: '#eab308' },
-    { id: 'tag_family', name: 'Семья', hint: '', icon: '👵', color: '#14b8a6' },
-    { id: 'tag_kawa', name: 'Kawasaki', hint: '', icon: '🏍️', color: '#ef4444' },
-    { id: 'tag_garage', name: 'Гараж', hint: '', icon: '🛠️', color: '#f97316' },
-    { id: 'tag_home', name: 'Дом', hint: '', icon: '🏠', color: '#3b82f6' },
-  ];
+/* добавить пункт в список: перед закреплённым «последним» (Командировка) */
+function insertItem(dims, d, it) {
+  const arr = dims[d], li = arr.findIndex(x => x.last);
+  if (li >= 0) arr.splice(li, 0, it); else arr.push(it);
+  return it;
 }
+
+/* ---------- миграция v1/v2 → v3 ---------- */
+const LEGACY_WHO = { wife: 'who_wife', family: 'who_family', office: 'who_trip' };
 function migrate(d) {
+  if (!d || !Array.isArray(d.tx)) return seedData();
+  if (Number(d.version) >= 3 && d.dims) return normalizeV3(d);
+  if (!Array.isArray(d.cats)) return seedData();
+  return fromLegacy(d);
+}
+function normalizeV3(d) {
   const base = seedData();
-  if (!d || !Array.isArray(d.tx) || !Array.isArray(d.cats)) return base;
+  d.dims = d.dims || {};
+  ['who', 'where', 'what', 'income'].forEach(k => { if (!Array.isArray(d.dims[k])) d.dims[k] = base.dims[k]; });
+  // обязательные пункты не должны пропасть
+  [['who', 'who_me', 0], ['where', 'where_other'], ['what', 'what_other'], ['what', 'what_debt'], ['income', 'inc_other']].forEach(([k, id, pos]) => {
+    if (!d.dims[k].some(x => x.id === id)) { const s = Object.assign({}, base.dims[k].find(x => x.id === id)); if (pos === 0) d.dims[k].unshift(s); else d.dims[k].push(s); }
+  });
   d.accounts = Array.isArray(d.accounts) && d.accounts.length ? d.accounts : base.accounts;
   if (!d.accounts.find(a => a.id === 'main')) d.accounts.unshift(base.accounts[0]);
   d.debts = d.debts || []; d.rules = d.rules || []; d.budgets = d.budgets || {};
   d.settings = Object.assign({ showAccounts: false, amountInput: 'phone' }, d.settings || {});
-  d.tags = Array.isArray(d.tags) ? d.tags : [];
-  d.tx.forEach(x => {
-    if (!Array.isArray(x.tags)) x.tags = x.tag ? [x.tag] : [];
-    delete x.tag;
-  });
-  const from = Number(d.version) || 1;
-  if (from < 2) {
-    seedTags().forEach(t => { if (!d.tags.find(x => x.id === t.id)) d.tags.push(Object.assign({}, t)); });
-    migrateKids(d);
-    migrateDebts(d);
-  }
-  d.version = Math.max(from, 2);
+  delete d.cats; delete d.tags;
+  d.version = 3;
   return d;
 }
-function migrateKids(d) {
-  if (!d.cats.some(c => c.id === 'kids')) return;
-  const oldNames = ['Аптека', 'Продукты', 'Подарки', 'Прочее'];
-  const kidsSubs = d.cats.filter(c => c.parent === 'kids');
-  const hasNew = kidsSubs.some(s => s.name === 'Артём' || s.name === 'Саша и Маша');
-  const isOldSeed = kidsSubs.length > 0 && kidsSubs.every(s => /^kids_s[0-3]$/.test(s.id)) && kidsSubs.some(s => oldNames.includes(s.name)) && !hasNew;
-  const addSub = (id, name, hint, icon, f) => {
-    if (d.cats.some(c => c.parent === 'kids' && (c.id === id || c.name === name))) return;
-    const parent = d.cats.find(c => c.id === 'kids');
-    const color = parent ? mix(parent.color, f) : '#f59e0b';
-    d.cats.push({ id: d.cats.some(c => c.id === id) ? 'c_' + uid() : id, name, hint, icon, color, parent: 'kids', type: 'expense', acc: '' });
-  };
-  if (isOldSeed) {
-    const oldIds = kidsSubs.map(s => s.id);
-    d.tx.forEach(x => { if (oldIds.includes(x.sub)) x.sub = null; });
-    (d.rules || []).forEach(r => { if (oldIds.includes(r.sub)) r.sub = ''; });
-    d.cats = d.cats.filter(c => !oldIds.includes(c.id));
-    addSub('kids_s0', 'Артём', 'Рязань', '👦', -0.1);
-    addSub('kids_s1', 'Саша и Маша', 'Москва', '👧', 0.1);
-  } else {
-    addSub('kids_s0', 'Артём', 'Рязань', '👦', -0.1);
-    addSub('kids_s1', 'Саша и Маша', 'Москва', '👧', 0.1);
+function fromLegacy(d) {
+  const out = seedData();
+  out.settings = Object.assign(out.settings, d.settings || {});
+  if (Array.isArray(d.accounts) && d.accounts.length) out.accounts = d.accounts;
+  if (!out.accounts.find(a => a.id === 'main')) out.accounts.unshift({ id: 'main', name: 'Общий', icon: '👛', initial: 0, note: '' });
+  out.debts = (d.debts || []).map(x => ({ id: x.id, name: x.name, icon: x.icon || '🏦', initial: Number(x.initial) || 0 }));
+  const oc = id => d.cats.find(c => c.id === id);
+  // доходы: берём старые категории доходов как есть
+  const incs = d.cats.filter(c => c.type === 'income' && !c.parent);
+  if (incs.length) {
+    out.dims.income = incs.map(c => mkItem(c.id, c.name, c.icon, c.color, { hint: c.hint || '', acc: c.acc || '' }));
+    if (!out.dims.income.some(x => x.id === 'inc_other')) out.dims.income.push(Object.assign({}, seedDims().income[1]));
   }
-}
-function migrateDebts(d) {
-  const OLD = [
-    { id: 'd_garage', sub: 'debts_s0' },
-    { id: 'd_kawa', sub: 'debts_s1' },
-    { id: 'd_gifts', sub: 'debts_s2' },
-  ];
-  OLD.forEach(o => {
-    const debt = d.debts.find(x => x.id === o.id);
-    const used = d.tx.some(x => x.debtId === o.id || x.sub === o.sub) || (debt && Number(debt.initial) > 0);
-    if (used) return;
-    d.debts = d.debts.filter(x => x.id !== o.id);
-    d.cats = d.cats.filter(c => c.id !== o.sub);
-    d.rules = (d.rules || []).filter(r => r.sub !== o.sub && r.cat !== o.sub);
+  // цели (tags) → «На кого»
+  const tagWho = {};
+  (d.tags || []).forEach(t => {
+    const id = 'who_' + String(t.id).replace(/^tag_/, '');
+    tagWho[t.id] = id;
+    if (!out.dims.who.some(x => x.id === id)) insertItem(out.dims, 'who', mkItem(id, t.name, t.icon || '🏷️', t.color || '#94a3b8', { hint: t.hint || '' }));
   });
-  const parent = d.cats.find(c => c.id === 'debts') || { color: '#f97316' };
-  const addDebt = (id, sub, name, icon, f) => {
-    let c = d.cats.find(x => x.id === sub) || d.cats.find(x => x.parent === 'debts' && x.name === name);
-    if (!c) {
-      c = { id: sub, name, hint: '', icon, color: mix(parent.color, f), parent: 'debts', type: 'expense', acc: '', debtId: id };
-      d.cats.push(c);
-    } else if (!c.debtId) c.debtId = id;
-    let debt = d.debts.find(x => x.id === id) || d.debts.find(x => x.name === name);
-    if (!debt) d.debts.push({ id, name, icon, initial: 0, sub: c.id });
-    else { if (!debt.sub) debt.sub = c.id; if (debt.id !== id && !d.tx.some(x => x.debtId === debt.id)) debt.id = id; }
+  const ensure = (dim, name, icon, color) => {
+    const f = out.dims[dim].find(x => x.name.toLowerCase() === String(name).toLowerCase());
+    if (f) return f.id;
+    return insertItem(out.dims, dim, mkItem(dim + '_' + uid(), name, icon || '🏷️', color || '#94a3b8')).id;
   };
-  addDebt('d_ozon', 'debts_ozon', 'Ozon', '📦', -0.1);
-  addDebt('d_split', 'debts_split', 'Сплит', '💳', 0.1);
+  const keyOf = c => {
+    if (!c) return null;
+    const byName = { 'маркетплейс': 'market', 'магазины': 'shops', 'жена': 'wife', 'дети': 'kids', 'семья': 'family', 'офис': 'office', 'обязательные платежи': 'bills', 'долги и кредиты': 'debts', 'прочее': 'other' };
+    if (['market', 'shops', 'wife', 'kids', 'family', 'office', 'bills', 'world', 'debts', 'other'].includes(c.id)) return c.id;
+    const n = c.name.toLowerCase();
+    return byName[n] || (n.startsWith('плати по миру') ? 'world' : null);
+  };
+  const W = k => 'where_' + k, T = k => 'what_' + k;
+  const tbl = (m, s, os, dflt) => m[s] || (os ? ensure('what', os.name, os.icon, os.color) : dflt);
+  // старая категория+подкатегория → {where, what, who?}
+  const mapCat = (c, s) => {
+    const top = keyOf(c), sn = s ? s.name.toLowerCase().trim() : '';
+    switch (top) {
+      case 'market': return { where: W('market'), what: tbl({ 'повседневное': T('daily'), 'электроника': T('electronics'), 'одежда': T('clothes'), 'спорт': T('sport') }, sn, s, T('other')) };
+      case 'shops':
+        if (sn === 'кофе') return { where: W('cafe'), what: T('coffee') };
+        if (sn.startsWith('шаурма')) return { where: W('cafe'), what: T('fast') };
+        if (sn === 'продукты') return { where: W('shops'), what: T('food') };
+        return { where: W('shops'), what: s ? ensure('what', s.name, s.icon, s.color) : T('other') };
+      case 'wife': case 'family': case 'kids': {
+        const who = top === 'wife' ? 'who_wife' : top === 'family' ? 'who_family' : (sn === 'артём' ? 'who_artem' : 'who_sasha');
+        let w;
+        if (sn === 'аптека') w = { where: W('pharm'), what: T('meds') };
+        else if (sn === 'продукты') w = { where: W('shops'), what: T('food') };
+        else if (sn === 'подарки') w = { where: W('shops'), what: T('gifts') };
+        else if (top === 'family') w = { where: W('other'), what: T('other') };
+        else w = { where: W('transfer'), what: T('other') };
+        w.who = who; return w;
+      }
+      case 'office':
+        if (sn === 'канцелярка') return { where: W('shops'), what: T('stationery'), who: 'who_trip' };
+        if (sn.startsWith('бытовые')) return { where: W('shops'), what: T('appliances'), who: 'who_trip' };
+        if (sn.startsWith('еда')) return { where: W('cafe'), what: T('fast'), who: 'who_trip' };
+        return { where: W('other'), what: T('other'), who: 'who_trip' };
+      case 'bills': return { where: W('bills'), what: tbl({ 'мтс': T('mts'), 'интернет': T('internet'), 'алименты': T('alimony') }, sn, s, T('other')) };
+      case 'world': return { where: W('world'), what: ['fk мото', 'grok'].includes(sn) ? T('subs') : tbl({}, sn, s, T('other')) };
+      case 'debts': return { where: W('bills'), what: T('debt'), who: sn === 'kawasaki' ? 'who_kawa' : sn === 'гараж' ? 'who_garage' : null };
+      case 'other': return { where: W('other'), what: T('other') };
+      default: // свои категории: категория → «Где», подкатегория → «На что»
+        return { where: c ? ensure('where', c.name, c.icon, c.color) : W('other'), what: s ? ensure('what', s.name, s.icon, s.color) : T('other') };
+    }
+  };
+  d.tx.forEach(x => {
+    const nx = { id: x.id, ts: x.ts, type: x.type, date: x.date, amount: x.amount, acc: x.acc || 'main', note: x.note || '' };
+    if (x.to) nx.to = x.to;
+    if (x.type === 'income') {
+      nx.incId = out.dims.income.some(i => i.id === x.cat) ? x.cat : 'inc_other';
+    } else if (x.type === 'expense') {
+      const c = oc(x.cat), s = x.sub ? oc(x.sub) : null;
+      const m = mapCat(c, s);
+      let who = null;
+      const tags = Array.isArray(x.tags) ? x.tags : (x.tag ? [x.tag] : []);
+      for (const t of tags) if (tagWho[t]) { who = tagWho[t]; break; }
+      if (!who) who = m.who || LEGACY_WHO[keyOf(c)] || null;
+      if (!who && keyOf(c) === 'kids') who = 'who_sasha';
+      nx.whoId = who || 'who_me'; nx.whereId = m.where; nx.whatId = m.what;
+      if (x.debtId) { nx.debtId = x.debtId; nx.whatId = T('debt'); nx.whereId = W('bills'); }
+    }
+    out.tx.push(nx);
+  });
+  // правила автокатегорий
+  out.rules = [];
+  (d.rules || []).forEach(r => {
+    const c = oc(r.cat), s = r.sub ? oc(r.sub) : null; if (!c || !r.kw) return;
+    const id = r.id || uid();
+    if (c.type === 'income') out.rules.push({ id, kw: r.kw, whereId: '', whatId: '', incId: out.dims.income.some(i => i.id === c.id) ? c.id : 'inc_other' });
+    else { const m = mapCat(c, s); out.rules.push({ id, kw: r.kw, whereId: m.where, whatId: m.what, incId: '' }); }
+  });
+  if (!out.rules.length) out.rules = seedRules();
+  // лимиты
+  const bmap = { market: 'where:where_market', shops: 'where:where_shops', bills: 'where:where_bills', world: 'where:where_world', other: 'where:where_other', wife: 'who:who_wife', family: 'who:who_family', office: 'who:who_trip', debts: 'what:what_debt' };
+  Object.entries(d.budgets || {}).forEach(([k, v]) => { const c = oc(k), key = c && bmap[keyOf(c)]; if (key && Number(v) > 0) out.budgets[key] = Number(v); });
+  out.migratedFrom = Number(d.version) || 1;
+  return out;
 }
 function load() {
-  try { const r = localStorage.getItem(KEY); if (r) return migrate(JSON.parse(r)); } catch (e) { console.warn('load failed', e); }
+  let raw = null;
+  try { raw = localStorage.getItem(KEY); } catch (e) {}
+  if (raw) {
+    try {
+      const d = JSON.parse(raw);
+      const old = !(Number(d.version) >= 3 && d.dims);
+      if (old) {
+        try { if (!localStorage.getItem(BK_KEY)) localStorage.setItem(BK_KEY, raw); } catch (e) { console.warn('backup failed', e); }
+      }
+      const s = migrate(d);
+      if (old) { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch (e) { console.warn(e); } }
+      return s;
+    } catch (e) { console.warn('load failed', e); try { localStorage.setItem('budget-tracker-corrupt-copy', raw); } catch (e2) {} }
+  }
   const s = seedData();
   try { localStorage.setItem(KEY, JSON.stringify(s)); } catch (e) {}
   return s;
@@ -174,36 +281,29 @@ function save() {
 }
 
 /* ---------- model helpers ---------- */
-const cat = id => S.cats.find(c => c.id === id);
-const subsOf = id => S.cats.filter(c => c.parent === id);
-const tops = type => S.cats.filter(c => !c.parent && c.type === type);
+const F = d => DIMS[d].field;
+const item = (d, id) => id ? S.dims[d].find(x => x.id === id) : undefined;
+const UNK = { name: 'Без метки', icon: '❔', color: '#64748b', hint: '' };
+const nodeFor = (d, id) => (id && id !== '_none' && item(d, id)) || UNK;
 const account = id => S.accounts.find(a => a.id === id) || S.accounts[0];
-const nodeOf = x => cat(x.sub) || cat(x.cat);
 const debtPaid = id => round2(S.tx.filter(x => x.debtId === id).reduce((s, x) => s + x.amount, 0));
 const cmpTx = (a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : (b.ts || 0) - (a.ts || 0);
-const catLabel = (c) => c ? c.name + (c.hint ? ` (${c.hint})` : '') : '—';
-const tagById = id => (S.tags || []).find(t => t.id === id);
-const tagsOf = x => (Array.isArray(x && x.tags) ? x.tags : []).filter(id => tagById(id));
-const tagLabel = t => t ? t.name + (t.hint ? ` (${t.hint})` : '') : '';
-function autoTagFor(catId, subId) {
-  const byId = { wife: 'tag_wife', family: 'tag_family', kids_s0: 'tag_artem', kids_s1: 'tag_sasha' };
-  let id = (subId && byId[subId]) || (byId[catId] && catId !== 'kids' ? byId[catId] : null);
-  if (!id) {
-    const node = (subId && cat(subId)) || cat(catId);
-    const byName = { 'Жена': 'tag_wife', 'Семья': 'tag_family', 'Артём': 'tag_artem', 'Саша и Маша': 'tag_sasha' };
-    if (node) id = byName[node.name] || null;
-  }
-  return id && tagById(id) ? id : null;
+const lbl = n => n.name + (n.hint ? ` (${n.hint})` : '');
+function dimSum(d, id, from, to) {
+  return round2(S.tx.reduce((s, x) => (x.type === 'expense' && x[F(d)] === id && (!from || (x.date >= from && x.date <= to))) ? s + x.amount : s, 0));
 }
-function applyAutoTag(catId, subId) {
-  const id = autoTagFor(catId, subId);
-  if (id && !(qa.tags && qa.tags.length)) qa.tags = [id];
-}
-function tagSum(id, from, to, type = 'expense') {
-  return round2(S.tx.filter(x => x.type === type && tagsOf(x).includes(id) && (!from || (x.date >= from && x.date <= to))).reduce((s, x) => s + x.amount, 0));
+/* «Где» по умолчанию для «На что»: последнее использованное → заданное в пункте → «Прочее» */
+function defaultWhere(whatId) {
+  let best = null;
+  for (const x of S.tx) if (x.type === 'expense' && x.whatId === whatId && x.whereId && item('where', x.whereId) && (!best || cmpTx(x, best) < 0)) best = x;
+  if (best) return best.whereId;
+  const w = item('what', whatId);
+  if (w && w.defWhere && item('where', w.defWhere)) return w.defWhere;
+  return item('where', 'where_other') ? 'where_other' : (S.dims.where[0] || {}).id;
 }
 
-const ui = { screen: 'home', period: 'month', anchor: iso(new Date()), from: '', to: '', cat: '', sub: '', tag: '', tagView: '', limit: 60, repOpen: {} };
+const ui = { screen: 'home', period: 'month', anchor: iso(new Date()), from: '', to: '', f: { who: '', where: '', what: '' }, order: ['who', 'where', 'what'], whoView: '', listTab: 'who', limit: 60, repOpen: {} };
+const donutDim = () => ui.order.find(d => !ui.f[d]) || ui.order[ui.order.length - 1];
 
 function rangeInfo() {
   const a = pdate(ui.anchor), y = a.getFullYear(), m = a.getMonth();
@@ -227,25 +327,6 @@ function shiftAnchor(dir, unit) {
   const a = pdate(ui.anchor);
   const n = unit === 'week' ? new Date(a.getFullYear(), a.getMonth(), a.getDate() + 7 * dir) : unit === 'year' ? new Date(a.getFullYear() + dir, a.getMonth(), 1) : new Date(a.getFullYear(), a.getMonth() + dir, 1);
   ui.anchor = iso(n);
-}
-function agg(from, to) {
-  const r = { inc: 0, exp: 0, cat: new Map(), sub: new Map() };
-  S.tx.forEach(x => {
-    if (x.date < from || x.date > to) return;
-    if (x.type === 'income') r.inc += x.amount;
-    else if (x.type === 'expense') {
-      r.exp += x.amount;
-      r.cat.set(x.cat, (r.cat.get(x.cat) || 0) + x.amount);
-      if (x.sub) r.sub.set(x.sub, (r.sub.get(x.sub) || 0) + x.amount);
-    }
-  });
-  return r;
-}
-function matchF(x) {
-  if (ui.tag && !tagsOf(x).includes(ui.tag)) return false;
-  if (!ui.cat) return true;
-  if (x.type === 'transfer' || x.cat !== ui.cat) return false;
-  return !ui.sub || x.sub === ui.sub;
 }
 function accBalance(id) {
   const a = account(id);
@@ -284,90 +365,129 @@ function paintSheet() {
 }
 const refreshSheet = () => paintSheet();
 
+/* ---------- aggregation / filters ---------- */
+function agg(from, to) {
+  const r = { inc: 0, exp: 0 };
+  S.tx.forEach(x => {
+    if (x.date < from || x.date > to) return;
+    if (x.type === 'income') r.inc += x.amount; else if (x.type === 'expense') r.exp += x.amount;
+  });
+  return r;
+}
+const anyF = () => DIM_ORDER.some(d => ui.f[d]);
+function matchF(x) {
+  if (!anyF()) return true;
+  if (x.type !== 'expense') return false;
+  return DIM_ORDER.every(d => !ui.f[d] || x[F(d)] === ui.f[d]);
+}
+function buildTree(from, to, order, pred) {
+  const root = { v: 0, ch: new Map() };
+  S.tx.forEach(x => {
+    if (x.type !== 'expense' || x.date < from || x.date > to || (pred && !pred(x))) return;
+    root.v += x.amount; let n = root;
+    for (const d of order) {
+      const id = x[F(d)] || '_none'; let c = n.ch.get(id);
+      if (!c) { c = { v: 0, ch: new Map() }; n.ch.set(id, c); }
+      c.v += x.amount; n = c;
+    }
+  });
+  return root;
+}
+const dl = (c, p) => { const d = round2(c - p); if (!p && !c) return '<span class="dl muted">—</span>'; if (!p) return '<span class="dl neg">новое</span>'; const pc = Math.round(d / p * 100); return `<span class="dl ${d > 0 ? 'neg' : 'pos'}">${d > 0 ? '▲' : d < 0 ? '▼' : ''} ${d > 0 ? '+' : ''}${pc}%</span>`; };
+function treeRows(cn, pn, order, depth, path, showPrev) {
+  const ids = new Set([...(cn ? cn.ch.keys() : []), ...(pn ? pn.ch.keys() : [])]);
+  const base = cn ? cn.v : 0;
+  const rows = [...ids].map(id => ({ id, c: cn && cn.ch.get(id), p: pn && pn.ch.get(id) })).sort((a, b) => ((b.c && b.c.v) || 0) - ((a.c && a.c.v) || 0) || ((b.p && b.p.v) || 0) - ((a.p && a.p.v) || 0));
+  const d = order[depth];
+  return rows.map(r => {
+    const node = nodeFor(d, r.id), key = path + '/' + r.id, can = depth < order.length - 1;
+    const open = can && ui.repOpen[key];
+    const cv = r.c ? r.c.v : 0, pv = r.p ? r.p.v : 0, share = base ? cv / base * 100 : 0;
+    let h = `<button class="cmp lv${depth}" ${can ? `data-act="rtoggle" data-id="${esc(key)}"` : ''} style="padding-left:${depth * 12}px"><span class="chev">${can ? (open ? '▾' : '▸') : ''}</span>${dot(node)}<span class="sp"><b>${esc(node.name)}</b> <small>${Math.round(share)}%</small><div class="bar"><i style="width:${share}%;background:${validColor(node.color)}"></i></div></span><span style="text-align:right"><b>${money(cv)}</b>${showPrev ? `<br><small>было ${money(pv)}</small> ${dl(cv, pv)}` : ''}</span></button>`;
+    if (open) h += treeRows(r.c, r.p, order, depth + 1, key, showPrev);
+    return h;
+  }).join('');
+}
+const orderTabs = () => `<div class="tabs sm" role="tablist">${DIM_ORDER.map(d => `<button class="${ui.order[0] === d ? 'on' : ''}" data-act="dim-top" data-d="${d}">${DIMS[d].title}</button>`).join('')}</div>`;
+const orderLine = () => `<div class="hint ord">${ui.order.map(d => DIMS[d].title).join(' → ')}</div>`;
+
 /* ---------- screens ---------- */
 function render() {
   const y = window.scrollY;
-  const fns = { home: renderHome, reports: renderReports, tags: renderTags, debts: renderDebts, more: renderMore };
+  const fns = { home: renderHome, reports: renderReports, who: renderWho, debts: renderDebts, more: renderMore };
+  if (!fns[ui.screen]) ui.screen = 'home';
   $('#main').innerHTML = fns[ui.screen]();
   document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.s === ui.screen));
   window.scrollTo(0, y);
 }
 const hero = (title, sub = '', arrows = '') => `<section class="hero"><div class="hero-bar">${arrows ? arrows.l : '<span style="width:46px"></span>'}<div class="hero-title">${title}</div>${arrows ? arrows.r : '<span style="width:46px"></span>'}</div>${sub}</section>`;
-const dot = (n, size = '') => `<span class="dot" style="background:${tint(n.color)}">${esc(n.icon)}</span>`;
+const dot = (n) => `<span class="dot" style="background:${tint(n.color)}">${esc(n.icon)}</span>`;
 
-function groupData(list, type) {
+function groupData(list, d) {
   const m = new Map();
-  list.forEach(x => {
-    if (x.type !== type) return;
-    const key = ui.cat ? (x.sub || '_none') : x.cat;
-    m.set(key, (m.get(key) || 0) + x.amount);
-  });
-  return [...m].map(([id, v]) => ({
-    id, v: round2(v),
-    node: id === '_none' ? { name: 'Без подкатегории', icon: '•', color: '#64748b' } : cat(id) || { name: 'Без категории', icon: '❔', color: '#64748b' },
-  })).sort((a, b) => b.v - a.v);
+  list.forEach(x => { if (x.type !== 'expense') return; const k = x[F(d)] || '_none'; m.set(k, (m.get(k) || 0) + x.amount); });
+  return [...m].map(([id, v]) => ({ id, v: round2(v), node: nodeFor(d, id) })).sort((a, b) => b.v - a.v);
 }
-
 function donutSvg(data, total) {
   const R = 78, C = 2 * Math.PI * R;
   if (!total) return `<svg viewBox="0 0 200 200"><circle cx="100" cy="100" r="${R}" fill="none" stroke="#25302a" stroke-width="26"/></svg>`;
   let off = 0;
   const arcs = data.map(d => {
     const len = d.v / total * C, gap = data.length > 1 ? Math.min(2.5, len * 0.3) : 0;
-    const dim = ui.sub && ui.sub !== d.id ? ' dim' : '';
-    const s = `<circle class="slice${dim}" data-act="slice" data-id="${esc(d.id)}" cx="100" cy="100" r="${R}" fill="none" stroke="${validColor(d.node.color)}" stroke-width="26" stroke-dasharray="${Math.max(len - gap, 0.1)} ${C - len + gap}" stroke-dashoffset="${-off}" transform="rotate(-90 100 100)"/>`;
+    const s = `<circle class="slice" data-act="slice" data-id="${esc(d.id)}" cx="100" cy="100" r="${R}" fill="none" stroke="${validColor(d.node.color)}" stroke-width="26" stroke-dasharray="${Math.max(len - gap, 0.1)} ${C - len + gap}" stroke-dashoffset="${-off}" transform="rotate(-90 100 100)"/>`;
     off += len; return s;
   }).join('');
   return `<svg viewBox="0 0 200 200">${arcs}</svg>`;
 }
+const periodsOpt = () => [['month', 'Месяц'], ['week', 'Неделя'], ['year', 'Год'], ['all', 'Всё время'], ['custom', 'Свой период']];
+function periodFilters(ri, extra = '') {
+  return `<div class="filters">
+    <select data-change="period" aria-label="Период">${periodsOpt().map(p => `<option value="${p[0]}" ${ui.period === p[0] ? 'selected' : ''}>${p[1]}</option>`).join('')}</select>
+    ${extra}
+    ${ui.period === 'custom' ? `<input type="date" data-change="from" value="${ri.from}" aria-label="С"><input type="date" data-change="to" value="${ri.to}" aria-label="По">` : ''}
+  </div>`;
+}
+function periodArrows() {
+  const nav = ['month', 'week', 'year'].includes(ui.period);
+  return { l: `<button class="ib ${nav ? '' : 'hid'}" data-act="shift" data-d="-1" aria-label="Назад">‹</button>`, r: `<button class="ib ${nav ? '' : 'hid'}" data-act="shift" data-d="1" aria-label="Вперёд">›</button>` };
+}
 
 function renderHome() {
-  if (ui.cat && !cat(ui.cat)) { ui.cat = ''; ui.sub = ''; }
+  DIM_ORDER.forEach(d => { if (ui.f[d] && !item(d, ui.f[d])) ui.f[d] = ''; });
   const ri = rangeInfo();
   const inRange = S.tx.filter(x => x.date >= ri.from && x.date <= ri.to);
   let inc = 0, exp = 0;
   inRange.forEach(x => { if (x.type === 'income') inc += x.amount; else if (x.type === 'expense') exp += x.amount; });
   const list = inRange.filter(matchF).sort(cmpTx);
-  const dtype = ui.cat ? cat(ui.cat).type : 'expense';
-  const data = groupData(list, dtype), total = round2(data.reduce((s, d) => s + d.v, 0));
-  const nav = ['month', 'week', 'year'].includes(ui.period);
-  const arrows = { l: `<button class="ib ${nav ? '' : 'hid'}" data-act="shift" data-d="-1" aria-label="Назад">‹</button>`, r: `<button class="ib ${nav ? '' : 'hid'}" data-act="shift" data-d="1" aria-label="Вперёд">›</button>` };
+  const dd = donutDim(), data = groupData(list, dd), total = round2(data.reduce((s, d) => s + d.v, 0));
+  const arrows = periodArrows();
   const bal = round2(inc - exp);
   const sum = `<div class="hero-sum"><div class="hs-main"><small>Баланс периода</small><b>${bal < 0 ? '−' : ''}${money(Math.abs(bal))}</b></div>
     <div class="hs-row"><div><small>Доходы</small><b class="pos">${inc ? '+' : ''}${money(inc)}</b></div><div><small>Расходы</small><b class="neg">${exp ? '−' : ''}${money(exp)}</b></div></div></div>`;
+  const sel = DIM_ORDER.map(d => `<select data-change="fdim" data-d="${d}" class="${ui.f[d] ? 'on' : ''}" aria-label="${DIMS[d].title}"><option value="">${DIMS[d].all}</option>${S.dims[d].map(c => `<option value="${c.id}" ${ui.f[d] === c.id ? 'selected' : ''}>${esc(c.icon + ' ' + c.name)}</option>`).join('')}</select>`).join('');
+  const filters = periodFilters(ri, sel);
 
-  const optCat = `<option value="">Все категории</option><optgroup label="Расходы">${tops('expense').map(c => `<option value="${c.id}" ${ui.cat === c.id ? 'selected' : ''}>${esc(c.icon + ' ' + c.name)}</option>`).join('')}</optgroup><optgroup label="Доходы">${tops('income').map(c => `<option value="${c.id}" ${ui.cat === c.id ? 'selected' : ''}>${esc(c.icon + ' ' + c.name)}</option>`).join('')}</optgroup>`;
-  const optSub = ui.cat ? `<option value="">Все подкатегории</option>${subsOf(ui.cat).map(c => `<option value="${c.id}" ${ui.sub === c.id ? 'selected' : ''}>${esc(c.icon + ' ' + c.name)}</option>`).join('')}` : '';
-  const periods = [['month', 'Месяц'], ['week', 'Неделя'], ['year', 'Год'], ['all', 'Всё время'], ['custom', 'Свой период']];
-  const filters = `<div class="filters">
-    <select data-change="period" aria-label="Период">${periods.map(p => `<option value="${p[0]}" ${ui.period === p[0] ? 'selected' : ''}>${p[1]}</option>`).join('')}</select>
-    <select data-change="fcat" class="${ui.cat ? 'on' : ''}" aria-label="Категория">${optCat}</select>
-    ${ui.cat && subsOf(ui.cat).length ? `<select data-change="fsub" class="${ui.sub ? 'on' : ''}" aria-label="Подкатегория">${optSub}</select>` : ''}
-    ${(S.tags || []).length ? `<select data-change="ftag" class="${ui.tag ? 'on' : ''}" aria-label="Цель"><option value="">Все цели</option>${S.tags.map(t => `<option value="${t.id}" ${ui.tag === t.id ? 'selected' : ''}>${esc(t.icon + ' ' + tagLabel(t))}</option>`).join('')}</select>` : ''}
-    ${ui.period === 'custom' ? `<input type="date" data-change="from" value="${ri.from}" aria-label="С"><input type="date" data-change="to" value="${ri.to}" aria-label="По">` : ''}
-  </div>`;
-
-  // donut card
-  const dn = ui.cat ? cat(ui.cat) : null;
-  const centerLbl = ui.sub ? (cat(ui.sub) || {}).name : ui.cat ? dn.name : (dtype === 'income' ? 'Доходы' : 'Расходы');
-  const center = `<div class="donut-c">${ui.cat ? `<span class="ic">${esc((cat(ui.sub) || dn).icon)}</span>` : ''}<small>${esc(centerLbl || '')}</small><b>${total ? money(total) : '0\u00a0₽'}</b></div>`;
-  const budgetOn = ui.period === 'month' && !ui.cat;
-  const ag = budgetOn ? agg(ri.from, ri.to) : null;
+  const path = ui.order.filter(d => ui.f[d]);
+  const crumb = path.length ? `<button class="crumb" data-act="drill-up">‹ ${path.map(d => { const n = nodeFor(d, ui.f[d]); return esc(n.icon + ' ' + n.name); }).join(' › ')}</button>` : '';
+  const lastSet = path.length ? nodeFor(path[path.length - 1], ui.f[path[path.length - 1]]) : null;
+  const center = `<div class="donut-c">${lastSet ? `<span class="ic">${esc(lastSet.icon)}</span>` : ''}<small>${esc(lastSet ? lastSet.name : 'Расходы')}</small><b>${total ? money(total) : '0\u00a0₽'}</b></div>`;
+  const budgetOn = ui.period === 'month';
   const legend = data.map(d => {
     const pct = total ? Math.round(d.v / total * 1000) / 10 : 0;
-    const lim = budgetOn ? Number(S.budgets[d.id]) || 0 : 0;
+    const lim = budgetOn && !path.length ? Number(S.budgets[dd + ':' + d.id]) || 0 : 0;
     const bar = lim ? `<div class="bar"><i class="${d.v > lim ? 'over' : d.v > lim * .8 ? 'warn' : ''}" style="width:${Math.min(100, d.v / lim * 100)}%"></i></div>` : '';
     return `<button class="lg" data-act="slice" data-id="${esc(d.id)}">${dot(d.node)}<span class="nm"><b>${esc(d.node.name)}</b><small>${String(pct).replace('.', ',')}%${d.node.hint ? ' · ' + esc(d.node.hint) : ''}${lim ? ` · лимит ${money(lim)}` : ''}</small>${bar}</span><span class="am">${money(d.v)}</span></button>`;
   }).join('');
+  const nextD = ui.order.find(d => !ui.f[d] && d !== dd);
   const donutCard = `<section class="card">
-    ${ui.cat ? `<button class="crumb" data-act="drill-up">‹ ${esc(dn.icon)} ${esc(dn.name)}${ui.sub && cat(ui.sub) ? ' › ' + esc(cat(ui.sub).name) : ''}</button>` : ''}
+    <div class="row dim-row"><small class="sp">Показать по</small>${orderTabs().replace('class="tabs sm"', 'class="tabs sm inl"')}</div>
+    ${crumb}
     <div class="donut-wrap">${donutSvg(data, total)}${center}</div>
-    ${total ? `<div class="legend">${legend}</div>` : `<div class="empty">${S.tx.length ? 'Нет операций за этот период' : 'Нажми зелёный «+», чтобы добавить первую трату'}</div>`}
+    ${total ? `<div class="hint ctr">Разрез: <b>${DIMS[dd].title}</b>${nextD ? ` · тап по сектору → «${DIMS[nextD].title}»` : ''}</div><div class="legend">${legend}</div>` : `<div class="empty">${S.tx.length ? 'Нет операций за этот период' : 'Нажми зелёный «+», чтобы добавить первую трату'}</div>`}
   </section>`;
 
   const accs = S.settings.showAccounts ? `<div class="accs">${S.accounts.map(a => { const b = accBalance(a.id); return `<div><small>${esc(a.icon)} ${esc(a.name)}</small><b class="${b < 0 ? 'neg' : ''}">${money(b)}</b></div>`; }).join('')}</div>` : '';
 
-  // tx list
   const shown = list.slice(0, ui.limit);
   let html = '', curDay = '';
   const todayS = iso(new Date()), yest = iso(new Date(Date.now() - 864e5));
@@ -387,42 +507,43 @@ function renderHome() {
   if (shown.length) html += '</div>';
   const more = list.length > shown.length ? `<div class="pad"><button class="btn block" data-act="more-tx">Показать ещё (${list.length - shown.length})</button></div>` : '';
   const listHead = `<div class="pad" style="padding-bottom:0"><h3 style="margin:8px 4px 0;font-size:17px">Операции <small>${list.length}</small></h3></div>`;
-  return hero(esc(ri.label), sum, arrows) + accs + filters + goalsStrip(ri) + donutCard + listHead + (html || '<div class="empty">Пока пусто</div>') + more;
+  return hero(esc(ri.label), sum, arrows) + accs + filters + whoStrip(ri) + donutCard + listHead + (html || '<div class="empty">Пока пусто</div>') + more;
 }
 
-
-function goalsStrip(ri) {
-  const rows = (S.tags || []).map(t => ({ t, v: tagSum(t.id, ri.from, ri.to) })).filter(r => r.v > 0).sort((a, b) => b.v - a.v);
+/* полоса «На кого» — только если донат сейчас режет не по «На кого» */
+function whoStrip(ri) {
+  if (ui.order[0] === 'who' && !ui.f.who) return '';
+  const rows = S.dims.who.map(t => ({ t, v: dimSum('who', t.id, ri.from, ri.to) })).filter(r => r.v > 0).sort((a, b) => b.v - a.v);
   if (!rows.length) return '';
   return `<section class="card goals-card">
-    <div class="row"><h3 class="sp" style="margin:0">Цели</h3><small>${esc(ri.label)}</small><button class="btn sm" data-act="nav" data-s="tags">Все ›</button></div>
-    <div class="goals-strip">${rows.map(r => `<button class="gpill ${ui.tag === r.t.id ? 'on' : ''}" data-act="goto-tag" data-id="${r.t.id}" style="border-color:${validColor(r.t.color)}"><span>${esc(r.t.icon)}</span><span class="gn">${esc(r.t.name)}</span><b>${money(r.v)}</b></button>`).join('')}</div>
+    <div class="row"><h3 class="sp" style="margin:0">На кого</h3><small>${esc(ri.label)}</small><button class="btn sm" data-act="nav" data-s="who">Все ›</button></div>
+    <div class="goals-strip">${rows.map(r => `<button class="gpill ${ui.f.who === r.t.id ? 'on' : ''}" data-act="pill-who" data-id="${r.t.id}" style="border-color:${validColor(r.t.color)}"><span>${esc(r.t.icon)}</span><span class="gn">${esc(r.t.name)}</span><b>${money(r.v)}</b></button>`).join('')}</div>
   </section>`;
 }
+const chip = (d, id) => { const n = item(d, id); return n ? `<span class="gchip" style="background:${tint(n.color)};color:${validColor(n.color)}">${esc(n.icon)} ${esc(n.name)}</span>` : ''; };
 function txRow(x) {
   if (x.type === 'transfer') {
-    return `<button class="tx" data-act="edit" data-id="${x.id}"><span class="dot" style="background:#6aa9ff2e">🔁</span><span class="nm"><b>Перевод</b><small>${esc(account(x.acc).name)} → ${esc(account(x.to).name)}${x.note ? ' · ' + esc(x.note) : ''}</small></span><span class="am" style="color:var(--blue)">${money(x.amount)}</span></button>`;
+    return `<button class="tx" data-act="edit" data-id="${x.id}"><span class="dot" style="background:#6aa9ff2e">🔁</span><span class="nm"><b>Между счетами</b><small>${esc(account(x.acc).name)} → ${esc(account(x.to).name)}${x.note ? ' · ' + esc(x.note) : ''}</small></span><span class="am" style="color:var(--blue)">${money(x.amount)}</span></button>`;
   }
-  const n = nodeOf(x) || { name: 'Без категории', icon: '❔', color: '#64748b' };
-  const parent = x.sub && cat(x.cat) ? cat(x.cat).name : '';
-  const sub = [parent, x.note, S.settings.showAccounts ? account(x.acc).name : ''].filter(Boolean).join(' · ');
-  const chips = tagsOf(x).map(id => { const t = tagById(id); return `<span class="gchip" style="background:${tint(t.color)};color:${validColor(t.color)}">${esc(t.icon)} ${esc(t.name)}</span>`; }).join('');
-  const inc = x.type === 'income';
-  return `<button class="tx" data-act="edit" data-id="${x.id}">${dot(n)}<span class="nm"><b>${esc(n.name)}</b>${chips}<small>${esc(sub)}</small></span><span class="am ${inc ? 'pos' : ''}">${inc ? '+' : '−'}${money(x.amount)}</span></button>`;
+  if (x.type === 'income') {
+    const n = nodeFor('income', x.incId), sub = [x.note, S.settings.showAccounts ? account(x.acc).name : ''].filter(Boolean).join(' · ');
+    return `<button class="tx" data-act="edit" data-id="${x.id}">${dot(n)}<span class="nm"><b>${esc(n.name)}</b><small>${esc(sub)}</small></span><span class="am pos">+${money(x.amount)}</span></button>`;
+  }
+  const what = nodeFor('what', x.whatId), where = item('where', x.whereId);
+  const sub = [where ? where.name : '', x.note, S.settings.showAccounts ? account(x.acc).name : ''].filter(Boolean).join(' · ');
+  return `<button class="tx" data-act="edit" data-id="${x.id}">${dot(what)}<span class="nm"><b>${esc(what.name)}</b>${chip('who', x.whoId)}<small>${esc(sub)}</small></span><span class="am">−${money(x.amount)}</span></button>`;
 }
 
 /* ---- reports ---- */
 function renderReports() {
   const a = pdate(ui.anchor), y = a.getFullYear(), m = a.getMonth();
-  const mf = (yy, mm) => { const d = new Date(yy, mm, 1); return agg(iso(d), iso(new Date(d.getFullYear(), d.getMonth() + 1, 0))); };
+  const mr = (yy, mm) => { const d = new Date(yy, mm, 1); return [iso(d), iso(new Date(d.getFullYear(), d.getMonth() + 1, 0))]; };
+  const mf = (yy, mm) => agg(...mr(yy, mm));
   const cur = mf(y, m), prev = mf(y, m - 1);
   const arrows = { l: `<button class="ib" data-act="rshift" data-d="-1">‹</button>`, r: `<button class="ib" data-act="rshift" data-d="1">›</button>` };
-  const dl = (c, p) => { const d = round2(c - p); if (!p && !c) return '<span class="dl muted">—</span>'; if (!p) return '<span class="dl neg">новое</span>'; const pc = Math.round(d / p * 100); return `<span class="dl ${d > 0 ? 'neg' : 'pos'}">${d > 0 ? '▲' : d < 0 ? '▼' : ''} ${d > 0 ? '+' : ''}${pc}%</span>`; };
   const dd = round2(cur.exp - prev.exp);
   const sub = `<div class="hero-sum"><div class="hs-main"><small>Расходы за месяц</small><b>${money(cur.exp)}</b></div>
     <div class="hs-row"><div><small>Прошлый месяц</small><b>${money(prev.exp)}</b></div><div><small>Разница</small><b class="${dd > 0 ? 'neg' : 'pos'}">${dd > 0 ? '+' : dd < 0 ? '−' : ''}${money(Math.abs(dd))}</b></div></div></div>`;
-
-  // 6-month chart
   const months = []; for (let i = 5; i >= 0; i--) { const d = new Date(y, m - i, 1); months.push({ y: d.getFullYear(), m: d.getMonth(), ...mf(d.getFullYear(), d.getMonth()) }); }
   const mx = Math.max(1, ...months.map(x => Math.max(x.inc, x.exp)));
   const W = 320, H = 150, bw = 16, gw = W / 6;
@@ -435,105 +556,73 @@ function renderReports() {
   }).join('');
   const chart = `<section class="card chart"><h3>Динамика за 6 месяцев</h3><svg viewBox="0 0 ${W} 140">${bars}</svg><div class="legend-i"><span><i style="background:#22b35e"></i>Доходы</span><span><i style="background:#ff7a74"></i>Расходы</span><span>(подпись — расходы)</span></div></section>`;
 
-  // compare table
-  const ids = new Set([...cur.cat.keys(), ...prev.cat.keys()]);
-  const rows = [...ids].map(id => ({ id, c: cur.cat.get(id) || 0, p: prev.cat.get(id) || 0, node: cat(id) || { name: 'Без категории', icon: '❔', color: '#64748b' } })).sort((a, b) => b.c - a.c || b.p - a.p);
-  const table = rows.map(r => {
-    const open = ui.repOpen[r.id], share = cur.exp ? r.c / cur.exp * 100 : 0;
-    let h = `<button class="cmp" data-act="rtoggle" data-id="${esc(r.id)}">${dot(r.node)}<span class="sp"><b>${esc(r.node.name)}</b> <small>${Math.round(share)}%</small><div class="bar"><i style="width:${share}%;background:${validColor(r.node.color)}"></i></div></span><span style="text-align:right"><b>${money(r.c)}</b><br><small>было ${money(r.p)}</small> ${dl(r.c, r.p)}</span></button>`;
-    if (open) {
-      const sids = new Set(); subsOf(r.id).forEach(s => { if (cur.sub.has(s.id) || prev.sub.has(s.id)) sids.add(s.id); });
-      h += [...sids].map(sid => { const s = cat(sid), c = cur.sub.get(sid) || 0, p = prev.sub.get(sid) || 0; return `<div class="cmp subcmp"><span class="sp">${esc(s.icon)} ${esc(s.name)}</span><span style="text-align:right">${money(c)}<br><small>было ${money(p)}</small> ${dl(c, p)}</span></div>`; }).join('');
-      const nosub = round2(r.c - [...sids].reduce((s, id) => s + (cur.sub.get(id) || 0), 0));
-      if (nosub > 0) h += `<div class="cmp subcmp"><span class="sp muted">• без подкатегории</span><span>${money(nosub)}</span></div>`;
-    }
-    return h;
-  }).join('');
-  const cmp = `<section class="card"><h3>По категориям: ${MSHORT[m]} к ${MSHORT[(m + 11) % 12]}</h3>${table || '<div class="empty">Нет расходов в этом месяце</div>'}<div class="hint">Нажми на категорию — покажу подкатегории. Красное — расходы выросли.</div></section>`;
+  const [cf, ct] = mr(y, m), [pf, pt] = mr(y, m - 1);
+  const ct_ = buildTree(cf, ct, ui.order), pt_ = buildTree(pf, pt, ui.order);
+  const tree = `<section class="card"><h3>Дерево расходов: ${MSHORT[m]} к ${MSHORT[(m + 11) % 12]}</h3>
+    <div class="row dim-row"><small class="sp">Корень дерева</small>${orderTabs().replace('class="tabs sm"', 'class="tabs sm inl"')}</div>${orderLine()}
+    ${treeRows(ct_, pt_, ui.order, 0, 't', true) || '<div class="empty">Нет расходов в этом месяце</div>'}
+    <div class="hint">Нажми на строку — раскроются следующие уровни. Красное — расходы выросли.</div></section>`;
 
-  // budgets
-  const withLim = tops('expense').filter(c => Number(S.budgets[c.id]) > 0);
-  const totLim = withLim.reduce((s, c) => s + Number(S.budgets[c.id]), 0), totSp = withLim.reduce((s, c) => s + (cur.cat.get(c.id) || 0), 0);
-  const brows = withLim.map(c => {
-    const lim = Number(S.budgets[c.id]), sp = cur.cat.get(c.id) || 0, p = sp / lim * 100;
-    return `<div style="padding:8px 0"><div class="row"><span>${esc(c.icon)} ${esc(c.name)}</span><span class="sp"></span><b class="${sp > lim ? 'neg' : ''}">${money(sp)}</b><small>/ ${money(lim)}</small></div><div class="bar"><i class="${p > 100 ? 'over' : p > 80 ? 'warn' : ''}" style="width:${Math.min(100, p)}%"></i></div><small>${sp > lim ? 'Перебор ' + money(sp - lim) : 'Осталось ' + money(lim - sp)}</small></div>`;
+  const keys = Object.keys(S.budgets).filter(k => Number(S.budgets[k]) > 0).map(k => { const [d, id] = k.split(':'); return { k, d, id, n: item(d, id) }; }).filter(r => r.n && DIMS[r.d]);
+  const withSp = keys.map(r => Object.assign(r, { lim: Number(S.budgets[r.k]), sp: dimSum(r.d, r.id, cf, ct) }));
+  const totLim = withSp.reduce((s, r) => s + r.lim, 0), totSp = withSp.reduce((s, r) => s + r.sp, 0);
+  const brows = withSp.map(r => {
+    const p = r.sp / r.lim * 100;
+    return `<div style="padding:8px 0"><div class="row"><span>${esc(r.n.icon)} ${esc(r.n.name)} <small class="muted">· ${DIMS[r.d].title}</small></span><span class="sp"></span><b class="${r.sp > r.lim ? 'neg' : ''}">${money(r.sp)}</b><small>/ ${money(r.lim)}</small></div><div class="bar"><i class="${p > 100 ? 'over' : p > 80 ? 'warn' : ''}" style="width:${Math.min(100, p)}%"></i></div><small>${r.sp > r.lim ? 'Перебор ' + money(r.sp - r.lim) : 'Осталось ' + money(r.lim - r.sp)}</small></div>`;
   }).join('');
   const budget = `<section class="card"><div class="row"><h3 class="sp" style="margin:0">Лимиты на месяц</h3><button class="btn sm" data-act="budgets">Настроить</button></div>
-    ${withLim.length ? `<div class="hint">Всего: потрачено ${money(totSp)} из ${money(totLim)}</div>${brows}` : '<div class="hint">Лимиты не заданы. Задай по любой категории — появятся полоски прогресса.</div>'}</section>`;
-  const tagRows = (S.tags || []).map(t => {
-    const c = tagSum(t.id, iso(new Date(y, m, 1)), iso(new Date(y, m + 1, 0)));
-    const p = tagSum(t.id, iso(new Date(y, m - 1, 1)), iso(new Date(y, m, 0)));
-    const all = tagSum(t.id);
-    return { t, c, p, all };
-  }).filter(r => r.c || r.p || r.all).sort((a, b) => b.c - a.c || b.all - a.all);
-  const mxT = Math.max(1, ...tagRows.map(r => r.c));
-  const tagBlock = `<section class="card"><h3>По целям: ${MSHORT[m]} к ${MSHORT[(m + 11) % 12]}</h3>
-    ${tagRows.map(r => `<button class="cmp" data-act="goto-tag" data-id="${esc(r.t.id)}">${dot(r.t)}<span class="sp"><b>${esc(tagLabel(r.t))}</b><div class="bar"><i style="width:${r.c / mxT * 100}%;background:${validColor(r.t.color)}"></i></div></span><span style="text-align:right"><b>${money(r.c)}</b><br><small>всего ${money(r.all)}</small> ${dl(r.c, r.p)}</span></button>`).join('') || '<div class="empty">Нет расходов с целью в этом месяце</div>'}
-    <div class="hint">Цель — отдельное измерение («цель траты»), не категория. Нажми, чтобы открыть разбивку.</div></section>`;
-  return hero(`${MONTHS[m]} ${y}`, sub, arrows) + chart + cmp + tagBlock + budget;
+    ${withSp.length ? `<div class="hint">Лимиты независимы: суммировать их не нужно. По каждому — потрачено / лимит.</div>${brows}` : '<div class="hint">Лимиты не заданы. Можно задать по любому пункту «На кого», «Где» или «На что» — появятся полоски прогресса.</div>'}</section>`;
+  return hero(`${MONTHS[m]} ${y}`, sub, arrows) + chart + tree + budget;
 }
 
-
-/* ---- tags ---- */
-function renderTags() {
-  const ri = rangeInfo();
-  const nav = ['month', 'week', 'year'].includes(ui.period);
-  const arrows = { l: `<button class="ib ${nav ? '' : 'hid'}" data-act="shift" data-d="-1" aria-label="Назад">‹</button>`, r: `<button class="ib ${nav ? '' : 'hid'}" data-act="shift" data-d="1" aria-label="Вперёд">›</button>` };
-  if (ui.tagView && tagById(ui.tagView)) return renderTagDetail(ri, arrows);
+/* ---- «На кого»: сводка ---- */
+function renderWho() {
+  const ri = rangeInfo(), arrows = periodArrows();
+  if (ui.whoView && item('who', ui.whoView)) return renderWhoDetail(ri, arrows);
   let periodTot = 0, allTot = 0;
-  const cards = (S.tags || []).map(t => {
-    const per = tagSum(t.id, ri.from, ri.to), all = tagSum(t.id);
+  const cards = S.dims.who.map(t => {
+    const per = dimSum('who', t.id, ri.from, ri.to), all = dimSum('who', t.id);
     periodTot += per; allTot += all;
-    const cnt = S.tx.filter(x => x.type === 'expense' && tagsOf(x).includes(t.id)).length;
+    const cnt = S.tx.filter(x => x.type === 'expense' && x.whoId === t.id).length;
     const bar = all > 0 ? `<div class="bar" style="height:10px;margin-top:10px"><i style="width:${Math.min(100, per / all * 100)}%;background:${validColor(t.color)}"></i></div>` : '';
-    return `<button class="card tcard" data-act="tag-open" data-id="${t.id}" style="width:calc(100% - 28px);text-align:left">
+    return `<button class="card tcard" data-act="who-open" data-id="${t.id}" style="width:calc(100% - 28px);text-align:left">
       <div class="row"><span class="dot" style="background:${tint(t.color)};width:44px;height:44px;border-radius:14px;display:grid;place-items:center;font-size:24px">${esc(t.icon)}</span>
         <span class="sp"><b style="font-size:18px">${esc(t.name)}</b>${t.hint ? `<small style="display:block">${esc(t.hint)}</small>` : ''}</span>
         <span style="text-align:right"><b style="font-size:18px">${money(per)}</b><small style="display:block">за период</small></span></div>
       ${bar}
-      <div class="row" style="margin-top:8px"><small class="sp">Накоплено за всё время</small><b>${money(all)}</b></div>
-      ${cnt ? `<small class="muted">${cnt} операций</small>` : '<small class="muted">Пока нет трат с этой целью</small>'}
+      <div class="row" style="margin-top:8px"><small class="sp">Всего за всё время</small><b>${money(all)}</b></div>
+      ${cnt ? `<small class="muted">${cnt} операций</small>` : '<small class="muted">Пока нет трат</small>'}
     </button>`;
   }).join('');
-  const periods = [['month', 'Месяц'], ['week', 'Неделя'], ['year', 'Год'], ['all', 'Всё время'], ['custom', 'Свой период']];
-  const filters = `<div class="filters">
-    <select data-change="period" aria-label="Период">${periods.map(p => `<option value="${p[0]}" ${ui.period === p[0] ? 'selected' : ''}>${p[1]}</option>`).join('')}</select>
-    ${ui.period === 'custom' ? `<input type="date" data-change="from" value="${ri.from}" aria-label="С"><input type="date" data-change="to" value="${ri.to}" aria-label="По">` : ''}
-  </div>`;
-  const sub = `<div class="hero-sum"><div class="hs-main"><small>Цели за период</small><b>${money(periodTot)}</b></div>
-    <div class="hs-row"><div><small>Накоплено всего</small><b>${money(allTot)}</b></div><div><small>Целей</small><b>${(S.tags || []).length}</b></div></div></div>`;
-  return hero(esc(ri.label), sub, arrows) + filters + cards +
-    `<div class="pad"><button class="btn block" data-act="m-tags">Настроить цели</button></div>
-     <div class="hint" style="margin:12px 20px">Цель — это «цель траты», отдельно от категории и подкатегории. Например: глушитель в «Плати по миру» с целью Kawasaki попадает в итог Kawasaki, как и масло для мотоцикла из маркетплейса.</div>`;
+  const sub = `<div class="hero-sum"><div class="hs-main"><small>Потрачено за период</small><b>${money(periodTot)}</b></div>
+    <div class="hs-row"><div><small>Всего за всё время</small><b>${money(allTot)}</b></div><div><small>Пунктов</small><b>${S.dims.who.length}</b></div></div></div>`;
+  return hero(esc(ri.label), sub, arrows) + periodFilters(ri) + cards +
+    `<div class="pad"><button class="btn block" data-act="m-list" data-t="who">Настроить «На кого»</button></div>
+     <div class="hint" style="margin:12px 20px">«На кого» — первый уровень: человек или объект, на кого ушли деньги. Дальше — «Где» и «На что». Нажми на карточку — увидишь, где и на что тратилось.</div>`;
 }
-function renderTagDetail(ri, arrows) {
-  const t = tagById(ui.tagView);
-  const per = tagSum(t.id, ri.from, ri.to), all = tagSum(t.id);
-  let list = S.tx.filter(x => x.type !== 'transfer' && tagsOf(x).includes(t.id) && x.date >= ri.from && x.date <= ri.to).sort(cmpTx);
-  let listNote = '';
+function renderWhoDetail(ri, arrows) {
+  const t = item('who', ui.whoView);
+  const per = dimSum('who', t.id, ri.from, ri.to), all = dimSum('who', t.id);
+  let list = S.tx.filter(x => x.type === 'expense' && x.whoId === t.id && x.date >= ri.from && x.date <= ri.to).sort(cmpTx), note = '';
   if (!list.length) {
-    const allList = S.tx.filter(x => x.type !== 'transfer' && tagsOf(x).includes(t.id)).sort(cmpTx);
-    if (allList.length) { list = allList; listNote = 'За выбранный период пусто — показываю все операции с этой целью.'; }
+    const al = S.tx.filter(x => x.type === 'expense' && x.whoId === t.id).sort(cmpTx);
+    if (al.length) { list = al; note = 'За выбранный период пусто — показываю все операции.'; }
   }
-  const byCat = new Map();
-  list.forEach(x => { if (x.type === 'expense') byCat.set(x.cat, (byCat.get(x.cat) || 0) + x.amount); });
-  const rows = [...byCat].map(([id, v]) => ({ id, v: round2(v), node: cat(id) || { name: 'Без категории', icon: '❔', color: '#64748b' } })).sort((a, b) => b.v - a.v);
-  const total = round2(rows.reduce((s, d) => s + d.v, 0));
-  const sub = `<div class="hero-sum"><div class="hs-main"><small>${esc(tagLabel(t))} за период</small><b>${money(per)}</b></div>
-    <div class="hs-row"><div><small>Накоплено всего</small><b>${money(all)}</b></div><div><small>Операций</small><b>${list.length}</b></div></div></div>`;
-  const br = `<section class="card"><button class="crumb" data-act="tag-back">‹ Все цели</button>
-    ${listNote ? `<div class="hint">${listNote}</div>` : ''}
-    <h3>По категориям</h3>
-    ${rows.map(d => `<div class="lg">${dot(d.node)}<span class="nm"><b>${esc(d.node.name)}</b><small>${total ? String(Math.round(d.v / total * 1000) / 10).replace('.', ',') : 0}%</small></span><span class="am">${money(d.v)}</span></div>`).join('') || '<div class="empty">Нет расходов с этой целью за период</div>'}
+  const tree = buildTree(ri.from, ri.to, ['where', 'what'], x => x.whoId === t.id);
+  const sub = `<div class="hero-sum"><div class="hs-main"><small>${esc(lbl(t))} за период</small><b>${money(per)}</b></div>
+    <div class="hs-row"><div><small>Всего за всё время</small><b>${money(all)}</b></div><div><small>Операций</small><b>${list.length}</b></div></div></div>`;
+  const br = `<section class="card"><button class="crumb" data-act="who-back">‹ Все «На кого»</button>
+    ${note ? `<div class="hint">${note}</div>` : ''}
+    <h3>Где → на что</h3>
+    ${treeRows(tree, null, ['where', 'what'], 0, 'w' + t.id, false) || '<div class="empty">Нет расходов за период</div>'}
   </section>`;
   let html = '', curDay = '';
   const todayS = iso(new Date()), yest = iso(new Date(Date.now() - 864e5));
-  list.forEach((x, i) => {
+  list.slice(0, 80).forEach((x, i) => {
     if (x.date !== curDay) {
       if (i) html += '</div>';
       curDay = x.date;
-      const d = pdate(x.date);
-      const nm = x.date === todayS ? 'Сегодня' : x.date === yest ? 'Вчера' : d.toLocaleDateString('ru-RU', { weekday: 'short', day: 'numeric', month: 'long' });
+      const nm = x.date === todayS ? 'Сегодня' : x.date === yest ? 'Вчера' : pdate(x.date).toLocaleDateString('ru-RU', { weekday: 'short', day: 'numeric', month: 'long' });
       html += `<div class="day"><span>${esc(nm)}</span></div><div class="txs">`;
     }
     html += txRow(x);
@@ -556,40 +645,44 @@ function renderDebts() {
       ${cnt ? `<div class="hint">Платежей: ${cnt} · <a href="#" data-act="debt-hist" data-id="${d.id}" style="color:#6df09b">история</a></div>` : ''}</section>`;
   }).join('');
   const sub = `<div class="hero-sum"><div class="hs-main"><small>Всего осталось выплатить</small><b>${money(tot)}</b></div><div class="hs-row"><div><small>Уже выплачено</small><b class="pos">${money(paidTot)}</b></div><div><small>Долгов</small><b>${S.debts.length}</b></div></div></div>`;
-  return hero('Долги', sub) + cards + `<div class="pad"><button class="btn block" data-act="debt-add">+ Добавить долг</button></div><div class="hint" style="margin:12px 20px">Платёж записывается как расход в «Долги и кредиты» и сразу уменьшает остаток. Удалишь операцию — остаток вернётся.</div>`;
+  return hero('Долги', sub) + cards + `<div class="pad"><button class="btn block" data-act="debt-add">+ Добавить долг</button></div><div class="hint" style="margin:12px 20px">Платёж записывается как расход «На что: Платёж по долгу» (где — «Обязательные платежи») и сразу уменьшает остаток. Удалишь операцию — остаток вернётся.</div>`;
 }
 
 /* ---- more ---- */
 let installEvt = null;
 function renderMore() {
-  const item = (act, ic, t, s = '') => `<button class="li" data-act="${act}"><span class="ic">${ic}</span><span class="t"><b>${t}</b>${s ? `<small>${s}</small>` : ''}</span><span class="ar">›</span></button>`;
+  const it = (act, ic, t, s = '', extra = '') => `<button class="li" data-act="${act}" ${extra}><span class="ic">${ic}</span><span class="t"><b>${t}</b>${s ? `<small>${s}</small>` : ''}</span><span class="ar">›</span></button>`;
+  const lst = (d, ic, s) => it('m-list', ic, `Список «${DIMS[d].title}»`, `${S.dims[d].length} · ${s}`, `data-t="${d}"`);
   return hero('Ещё') + `<div class="pad"><div class="list">
     <div class="li" style="flex-direction:column;align-items:stretch;gap:8px;min-height:auto;padding:12px 14px">
-      <span class="t"><b>Ввод суммы</b><small>клавиатура телефона открывается сразу на сумме, категории остаются на экране</small></span>
+      <span class="t"><b>Ввод суммы</b><small>клавиатура телефона открывается сразу на сумме, списки остаются на экране</small></span>
       <div class="tabs" style="margin:0">
         <button class="${usePhoneKb() ? 'on' : ''}" data-act="amt-mode" data-v="phone">Клавиатура телефона</button>
         <button class="${usePhoneKb() ? '' : 'on'}" data-act="amt-mode" data-v="pad">Своя цифровая</button>
       </div>
     </div>
   </div></div><div class="pad"><div class="list">
-    ${item('m-cats', '🗂️', 'Категории', 'иконки, цвета, подкатегории')}
-    ${item('m-tags', '🎯', 'Цели', `${(S.tags || []).length} целей — отдельно от категории: Жена, дети, Kawasaki, гараж…`)}
-    ${item('m-accs', '👛', 'Счета и переводы', S.settings.showAccounts ? 'включены' : 'скрыты — всё на «Общем» счёте')}
-    ${item('m-rules', '🏷️', 'Правила автокатегорий', `${S.rules.length} правил — для импорта CSV`)}
-    ${item('budgets', '🎯', 'Лимиты по категориям', 'бюджет на месяц')}
+    ${lst('who', '🧑', 'Я, жена, дети, родители, Kawasaki…')}
+    ${lst('where', '📍', 'маркетплейс, магазины, аптека…')}
+    ${lst('what', '🧾', 'продукты, электроника, МТС…')}
+    ${lst('income', '💰', 'источники дохода')}
+    ${it('m-accs', '👛', 'Счета и переводы', S.settings.showAccounts ? 'включены' : 'скрыты — всё на «Общем» счёте')}
+    ${it('m-rules', '🏷️', 'Правила для импорта', `${S.rules.length} правил — для импорта CSV`)}
+    ${it('budgets', '🎯', 'Лимиты на месяц', 'по «На кого», «Где» и «На что»')}
   </div></div><div class="pad"><div class="list">
-    ${item('m-import', '📥', 'Импорт CSV', 'выписка из банка, ; или , · UTF-8 / Windows-1251')}
-    ${item('m-export', '📤', 'Экспорт в CSV', 'все операции, открывается в Excel')}
-    ${item('m-backup', '💾', 'Резервная копия (JSON)', 'скачать всё')}
-    ${item('m-restore', '♻️', 'Восстановить из копии', 'заменит текущие данные')}
+    ${it('m-import', '📥', 'Импорт CSV', 'выписка из банка, ; или , · UTF-8 / Windows-1251')}
+    ${it('m-export', '📤', 'Экспорт в CSV', 'дата, сумма, на_кого, где, на_что, заметка')}
+    ${it('m-backup', '💾', 'Резервная копия (JSON)', 'скачать всё')}
+    ${it('m-restore', '♻️', 'Восстановить из копии', 'заменит текущие данные')}
   </div></div><div class="pad"><div class="list">
-    ${installEvt ? item('m-install', '📲', 'Установить приложение', 'на главный экран') : ''}
-    ${item('m-demo', '🧪', 'Демо-данные', 'заменит все данные примером')}
-    ${item('m-wipe', '🗑️', 'Стереть все данные', 'вернуть начальные категории')}
+    ${installEvt ? it('m-install', '📲', 'Установить приложение', 'на главный экран') : ''}
+    ${it('m-demo', '🧪', 'Демо-данные', 'заменит все данные примером')}
+    ${it('m-wipe', '🗑️', 'Стереть все данные', 'вернуть начальные списки')}
   </div></div>
-  <div class="hint" style="margin:14px 22px">Данные хранятся только на этом устройстве (localStorage). Делай резервную копию — например, раз в неделю.<br>Бюджет v2.2 · ${S.tx.length} операций</div>
+  <div class="hint" style="margin:14px 22px">Данные хранятся только на этом устройстве (localStorage). Делай резервную копию — например, раз в неделю.<br>Бюджет v3.0 · ${S.tx.length} операций${S.migratedFrom ? `<br>Данные перенесены из v${S.migratedFrom}. Копия до переноса лежит на этом устройстве (ключ ${BK_KEY}).` : ''}</div>
   <input type="file" id="restore-file" accept=".json,application/json" hidden>`;
 }
+
 
 /* ---------- quick add ---------- */
 let qa = null;
@@ -682,12 +775,15 @@ function syncViewport() {
     panel.style.maxHeight = vh + 'px';
   }
 }
+
 function openQA(o = {}) {
   const t = o.edit;
-  qa = t ? { mode: 'edit', id: t.id, ts: t.ts, type: t.type, amount: String(t.amount), cat: t.cat || null, sub: t.sub || null, date: t.date, note: t.note || '', acc: t.acc, to: t.to || null, tags: tagsOf(t).slice() }
-    : { mode: 'new', type: o.type || 'expense', amount: o.amount ? String(o.amount) : '', cat: o.cat || null, sub: o.sub || null, date: iso(new Date()), note: '', acc: null, to: null, tags: (o.tags || []).slice() };
-  if (qa.mode === 'new' && (qa.cat || qa.sub)) applyAutoTag(qa.cat, qa.sub);
+  const who0 = item('who', 'who_me') ? 'who_me' : (S.dims.who[0] || {}).id;
+  qa = t ? { mode: 'edit', id: t.id, ts: t.ts, type: t.type, amount: String(t.amount), who: t.whoId || null, where: t.whereId || null, what: t.whatId || null, inc: t.incId || null, debtId: t.debtId || null, date: t.date, note: t.note || '', acc: t.acc, to: t.to || null }
+    : { mode: 'new', type: o.type || 'expense', amount: o.amount ? String(o.amount) : '', who: o.who || who0, where: o.where || null, what: o.what || null, inc: null, debtId: o.debtId || null, date: iso(new Date()), note: '', acc: null, to: null };
   if (qa.type === 'transfer' && !qa.to) setTransferDefaults();
+  mini = null;
+  const tt = $('#toast'); if (tt) tt.classList.remove('show');
   const phone = usePhoneKb();
   const amt = phone
     ? `<div class="qa-amt-wrap"><div class="qa-amt-inner"><input class="qa-amt" id="qa-amt" type="text" inputmode="decimal" enterkeyhint="done" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="0" aria-label="Сумма"><span class="qa-rub">₽</span></div></div>`
@@ -702,8 +798,9 @@ function openQA(o = {}) {
     <div class="qa-top"><button class="x" data-act="qa-close" aria-label="Закрыть">✕</button><div class="seg" id="qa-tabs"></div><button class="x" id="qa-del" data-act="qa-del" aria-label="Удалить">🗑</button></div>
     ${amt}
     <div class="qa-scroll">
-      <div class="qa-meta"><div class="chips" id="qa-chips"></div><div class="chips tags" id="qa-tags"></div><input class="input note" id="qa-note" placeholder="Заметка (необязательно)" maxlength="200" enterkeyhint="done"></div>
-      <div class="qa-grid" id="qa-grid"></div>
+      <div class="qa-meta"><div class="chips" id="qa-chips"></div></div>
+      <div id="qa-body"></div>
+      <div class="qa-meta" style="padding-bottom:12px"><input class="input note" id="qa-note" placeholder="Заметка (необязательно)" maxlength="200" enterkeyhint="done"></div>
     </div>
     ${foot}</div>`;
   $('#qa-note').value = qa.note;
@@ -720,7 +817,7 @@ function openQA(o = {}) {
 }
 function closeQA() {
   $('#qa-root').innerHTML = '';
-  qa = null;
+  qa = null; mini = null;
   document.body.classList.remove('qa-open');
   if (!sheetStack.length) document.body.classList.remove('noscroll');
   document.documentElement.style.setProperty('--kb', '0px');
@@ -735,46 +832,130 @@ function setTransferDefaults() {
 function amountText() { return formatAmtDisplay(qa.amount) || '0'; }
 function updateQA() {
   if (!qa) return;
+  const scr = $('.qa-scroll'), st = scr ? scr.scrollTop : 0;
   const tabs = [['expense', 'Расход'], ['income', 'Доход']];
-  if (S.settings.showAccounts || qa.type === 'transfer') tabs.push(['transfer', 'Перевод']);
+  if (S.settings.showAccounts || qa.type === 'transfer') tabs.push(['transfer', 'Между счетами']);
   $('#qa-tabs').innerHTML = tabs.map(t => `<button class="${t[0]} ${qa.type === t[0] ? 'on' : ''}" data-act="qa-type" data-t="${t[0]}">${t[1]}</button>`).join('');
   paintAmount();
   $('#qa-del').style.visibility = qa.mode === 'edit' ? 'visible' : 'hidden';
   const today = iso(new Date()), yest = iso(new Date(Date.now() - 864e5));
   const other = qa.date !== today && qa.date !== yest;
-  const dl = pdate(qa.date).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', year: pdate(qa.date).getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
+  const dl_ = pdate(qa.date).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', year: pdate(qa.date).getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
   let chips = `<button class="chip ${qa.date === today ? 'on' : ''}" data-act="qa-date" data-v="${today}">Сегодня</button><button class="chip ${qa.date === yest ? 'on' : ''}" data-act="qa-date" data-v="${yest}">Вчера</button>
-    <label class="chip ${other ? 'on' : ''}">📅 ${other ? esc(dl) : 'Дата'}<input type="date" id="qa-date" value="${qa.date}" data-change="qa-date"></label>`;
+    <label class="chip ${other ? 'on' : ''}">📅 ${other ? esc(dl_) : 'Дата'}<input type="date" id="qa-date" value="${qa.date}" data-change="qa-date"></label>`;
   if (S.settings.showAccounts && qa.type !== 'transfer') {
     chips += `<label class="chip ${qa.acc ? 'on' : ''}">👛 ${qa.acc ? esc(account(qa.acc).name) : 'Счёт: авто'}<select data-change="qa-acc"><option value="">Авто</option>${S.accounts.map(a => `<option value="${a.id}" ${qa.acc === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>`;
   }
   $('#qa-chips').innerHTML = chips;
-  const box = $('#qa-tags');
-  if (qa.type === 'transfer' || !(S.tags || []).length) { box.style.display = 'none'; box.innerHTML = ''; }
-  else {
-    box.style.display = 'flex';
-    box.innerHTML = `<span class="tag-lab">Цель</span>` + S.tags.map(t => {
-      const on = (qa.tags || []).includes(t.id);
-      return `<button class="tchip ${on ? 'on' : ''}" data-act="qa-tag" data-id="${t.id}" style="${on ? 'border-color:' + validColor(t.color) + ';background:' + tint(t.color) : ''}">${esc(t.icon)} ${esc(t.name)}</button>`;
-    }).join('');
-  }
-  $('#qa-grid').innerHTML = qaGrid();
+  $('#qa-body').innerHTML = qaBody();
+  if (scr) scr.scrollTop = st;
 }
-const tile = (act, id, n, on, extra = '') => `<button class="tile ${on ? 'on' : ''}" data-act="${act}" data-id="${esc(id)}"><span class="ti" style="background:${tint(n.color)}">${esc(n.icon)}</span><span class="tn">${esc(n.name)}</span>${n.hint ? `<span class="th">${esc(n.hint)}</span>` : ''}</button>`;
-function qaGrid() {
+const tile = (act, id, n, on, extra = '') => `<button class="tile ${on ? 'on' : ''}" data-act="${act}" data-id="${esc(id)}" ${extra}><span class="ti" style="background:${tint(n.color)}">${esc(n.icon)}</span><span class="tn">${esc(n.name)}</span>${n.hint ? `<span class="th">${esc(n.hint)}</span>` : ''}</button>`;
+const addTile = (d, cls = 'tile') => `<button class="${cls} add" data-act="qa-add" data-d="${d}" aria-label="Добавить в список «${esc((DIMS[d] || { title: 'Долги' }).title)}»">${cls === 'wt' ? '<span class="wi">＋</span><span class="wn">Добавить</span>' : '<span class="ti">＋</span><span class="tn">Добавить</span>'}</button>`;
+function qaBody() {
   if (qa.type === 'transfer') {
     const t = (act, cur) => S.accounts.map(a => tile(act, a.id, { name: a.name, icon: a.icon, color: '#6aa9ff' }, cur === a.id)).join('');
-    return `<div class="tgroup">Откуда</div>${t('qa-from', qa.acc)}<div class="tgroup">Куда</div>${t('qa-to', qa.to)}<div class="tgroup" style="text-transform:none">Перевод между счетами — это не расход. Нажми «Сохранить».</div>`;
+    return `<div class="qa-grid"><div class="tgroup">Откуда</div>${t('qa-from', qa.acc)}<div class="tgroup">Куда</div>${t('qa-to', qa.to)}<div class="tgroup" style="text-transform:none">Перевод между своими счетами — это не расход. Нажми «Сохранить».</div></div>`;
   }
-  if (qa.type === 'income') return tops('income').map(c => tile('qa-cat', c.id, c, qa.cat === c.id)).join('');
-  if (qa.cat && cat(qa.cat)) {
-    const c = cat(qa.cat), subs = subsOf(c.id);
-    return `<button class="tile wide" data-act="qa-back"><span>‹</span><span class="ti" style="background:${tint(c.color)};width:34px;height:34px;font-size:20px">${esc(c.icon)}</span><span>${esc(c.name)}</span></button>` +
-      subs.map(s => tile('qa-sub', s.id, s, qa.sub === s.id)).join('') +
-      `<button class="tile wide" data-act="qa-sub" data-id="" style="min-height:44px"><span class="muted">Без подкатегории</span></button>`;
+  if (qa.type === 'income') {
+    return `<div class="qa-sec"><div class="qa-sec-h">Откуда доход</div><div class="qa-grid in">${S.dims.income.map(c => tile('qa-inc', c.id, c, qa.inc === c.id)).join('')}${addTile('income')}</div></div>`;
   }
-  return tops('expense').map(c => tile('qa-cat', c.id, c, qa.cat === c.id)).join('');
+  const who = `<div class="qa-sec"><div class="qa-sec-h"><span class="n">1</span>На кого</div><div class="chips who">${S.dims.who.map(t => `<button class="tchip ${qa.who === t.id ? 'on' : ''}" data-act="qa-who" data-id="${esc(t.id)}" style="${qa.who === t.id ? 'border-color:' + validColor(t.color) + ';background:' + tint(t.color) : ''}">${esc(t.icon)} ${esc(t.name)}${t.hint ? ` <small>${esc(t.hint)}</small>` : ''}</button>`).join('')}<button class="tchip add" data-act="qa-add" data-d="who" aria-label="Добавить в «На кого»">＋</button></div></div>`;
+  const where = `<div class="qa-sec"><div class="qa-sec-h"><span class="n">2</span>Где <small>${qa.where ? '' : 'не выбрал — подставлю по «На что»'}</small></div><div class="wgrid">${S.dims.where.map(w => `<button class="wt ${qa.where === w.id ? 'on' : ''}" data-act="qa-where" data-id="${esc(w.id)}"><span class="wi" style="background:${tint(w.color)}">${esc(w.icon)}</span><span class="wn">${esc(w.name)}</span></button>`).join('')}${addTile('where', 'wt')}</div></div>`;
+  const wi = item('what', qa.what);
+  let what;
+  if (wi && wi.debt) {
+    what = `<div class="qa-sec"><div class="qa-sec-h"><span class="n">3</span>На что</div><div class="qa-grid"><button class="tile wide" data-act="qa-back"><span>‹</span><span class="ti" style="background:${tint(wi.color)};width:34px;height:34px;font-size:20px">${esc(wi.icon)}</span><span>${esc(wi.name)} — какой долг?</span></button>${S.debts.map(d => tile('qa-debt', d.id, { name: d.name, icon: d.icon || '🏦', color: '#f97316' }, qa.debtId === d.id)).join('')}${addTile('debt')}</div></div>`;
+  } else {
+    what = `<div class="qa-sec"><div class="qa-sec-h"><span class="n">3</span>На что <small>тап — и готово</small></div><div class="qa-grid dense">${S.dims.what.map(w => tile('qa-what', w.id, w, qa.what === w.id)).join('')}${addTile('what')}</div></div>`;
+  }
+  return who + where + what;
 }
+function qaSave() {
+  const amount = round2(parseFloat(qa.amount));
+  if (!(amount > 0)) return qaFail('Сначала введи сумму');
+  qa.note = $('#qa-note').value.trim();
+  let tx;
+  if (qa.type === 'transfer') {
+    if (!qa.acc || !qa.to || qa.acc === qa.to) return qaFail('Выбери два разных счёта');
+    tx = { type: 'transfer', date: qa.date, amount, acc: qa.acc, to: qa.to, note: qa.note };
+  } else if (qa.type === 'income') {
+    const ii = item('income', qa.inc);
+    if (!ii) return qaFail('Выбери, откуда доход');
+    const acc = S.settings.showAccounts ? (qa.acc || ii.acc || 'main') : 'main';
+    tx = { type: 'income', date: qa.date, amount, incId: ii.id, acc: S.accounts.some(a => a.id === acc) ? acc : 'main', note: qa.note };
+  } else {
+    const wi = item('what', qa.what);
+    if (!wi) return qaFail('Выбери «На что»');
+    if (wi.debt && !S.debts.some(d => d.id === qa.debtId)) { updateQA(); return qaFail('Выбери, какой долг платишь'); }
+    const whoId = item('who', qa.who) ? qa.who : (item('who', 'who_me') ? 'who_me' : S.dims.who[0].id);
+    const whereId = item('where', qa.where) ? qa.where : defaultWhere(wi.id);
+    const acc = S.settings.showAccounts ? (qa.acc || wi.acc || 'main') : 'main';
+    tx = { type: 'expense', date: qa.date, amount, whoId, whereId, whatId: wi.id, acc: S.accounts.some(a => a.id === acc) ? acc : 'main', note: qa.note };
+    if (wi.debt) tx.debtId = qa.debtId;
+  }
+  if (qa.mode === 'edit') {
+    const i = S.tx.findIndex(x => x.id === qa.id);
+    if (i >= 0) S.tx[i] = Object.assign({ id: qa.id, ts: qa.ts }, tx);
+    save(); closeQA(); render(); toast('Изменено');
+  } else {
+    tx.id = uid(); tx.ts = Date.now();
+    S.tx.push(tx); save();
+    const n = tx.type === 'transfer' ? 'Перевод' : tx.type === 'income' ? nodeFor('income', tx.incId).name : [nodeFor('what', tx.whatId).name, nodeFor('where', tx.whereId).name, nodeFor('who', tx.whoId).name].join(' · ');
+    closeQA();
+    const ri = rangeInfo();
+    if (ui.period !== 'all' && (tx.date < ri.from || tx.date > ri.to)) { ui.anchor = tx.date; if (ui.period === 'custom') ui.period = 'month'; }
+    render();
+    toast(`${tx.type === 'income' ? '+' : tx.type === 'expense' ? '−' : ''}${money(amount)} · ${n}`, { label: 'Отменить', fn: () => { S.tx = S.tx.filter(x => x.id !== tx.id); save(); render(); } });
+  }
+}
+
+/* ---------- мини-диалог «+» (добавить пункт прямо из ввода или настроек) ---------- */
+let mini = null;
+const MINI_EMOJIS = ['🏠','🛠️','🏍️','🚗','🧳','🐱','🐶','🎮','🛒','🥦','☕','💊','🎁','📦','📚','💡','👕','🔌'];
+const MINI_TITLES = { who: 'Новый пункт «На кого»', where: 'Новое место «Где»', what: 'Новый пункт «На что»', income: 'Новый источник дохода', debt: 'Новый долг' };
+function miniHtml() {
+  const m = mini, d = m.dim;
+  return `<div class="mini-dlg" id="mini"><div class="mini-card">
+    <h3>${MINI_TITLES[d]}</h3>
+    <input class="input" id="md-name" placeholder="Название" maxlength="40" autocomplete="off" enterkeyhint="done">
+    ${d === 'debt' ? '<input class="input" id="md-rest" inputmode="decimal" placeholder="Остаток долга, ₽ (можно позже)" style="margin-top:8px">' : ''}
+    <div class="row" style="margin-top:10px;gap:10px;align-items:flex-start"><input class="input" id="md-icon" value="${esc(m.icon)}" maxlength="8" style="width:64px;flex:0 0 64px;font-size:26px;text-align:center;padding:0" aria-label="Эмодзи">
+      <div class="emojis mini-emojis">${MINI_EMOJIS.map(e => `<button data-act="mini-emoji" data-e="${e}" class="${e === m.icon ? 'on' : ''}">${e}</button>`).join('')}</div></div>
+    ${d === 'debt' ? '' : `<div class="swatches" style="margin-top:10px">${COLORS.map(c => `<button class="sw ${c === m.color ? 'on' : ''}" data-act="mini-color" data-c="${c}" style="background:${c}" aria-label="Цвет"></button>`).join('')}</div>`}
+    <div class="row" style="margin-top:14px;gap:8px"><button class="btn sp" data-act="mini-cancel">Отмена</button><button class="btn primary sp" data-act="mini-ok">Добавить</button></div>
+  </div></div>`;
+}
+function openMini(dim, after) {
+  mini = { dim, icon: { who: '🙂', where: '📍', what: '🏷️', income: '💰', debt: '🏦' }[dim], color: COLORS[Math.floor(Math.random() * COLORS.length)], after };
+  const host = $('#qa') || document.body;
+  host.insertAdjacentHTML('beforeend', miniHtml());
+  const n = $('#md-name'); if (n) n.focus();
+}
+function closeMini() { const e = $('#mini'); if (e) e.remove(); mini = null; }
+function miniCommit() {
+  const m = mini, name = val('#md-name').trim();
+  if (!name) { toast('Введи название'); const n = $('#md-name'); if (n) n.focus(); return; }
+  const icon = val('#md-icon').trim() || m.icon, color = validColor(m.color);
+  let id;
+  if (m.dim === 'debt') {
+    id = 'd_' + uid();
+    S.debts.push({ id, name, icon, initial: Math.max(0, parseAmount(val('#md-rest')) || 0) });
+  } else {
+    id = insertItem(S.dims, m.dim, mkItem(m.dim + '_' + uid(), name, icon, color, m.dim === 'what' ? { defWhere: qa && qa.where || '' } : {})).id;
+  }
+  save();
+  const after = m.after;
+  closeMini();
+  if (qa) {
+    if (m.dim === 'who') qa.who = id; else if (m.dim === 'where') qa.where = id; else if (m.dim === 'what') { qa.what = id; qa.debtId = null; } else if (m.dim === 'income') qa.inc = id; else if (m.dim === 'debt') qa.debtId = id;
+    updateQA();
+    const on = $('#qa-body .on'); if (on && on.scrollIntoView) on.scrollIntoView({ block: 'nearest' });
+  }
+  if (after) after(id);
+  toast(`Добавлено: ${icon} ${name}`);
+}
+
 function qaKey(k) {
   let a = qa.amount;
   if (k === 'del') a = a.slice(0, -1);
@@ -790,115 +971,6 @@ function qaFail(msg) {
   if (navigator.vibrate) navigator.vibrate(60);
   toast(msg);
 }
-function qaSave(catId, subId) {
-  const amount = round2(parseFloat(qa.amount));
-  if (!(amount > 0)) return qaFail('Сначала введи сумму');
-  qa.note = $('#qa-note').value.trim();
-  let tx;
-  if (qa.type === 'transfer') {
-    if (!qa.acc || !qa.to || qa.acc === qa.to) return qaFail('Выбери два разных счёта');
-    tx = { type: 'transfer', date: qa.date, amount, acc: qa.acc, to: qa.to, note: qa.note, tags: [] };
-  } else {
-    if (!catId) return qaFail('Выбери категорию');
-    const c = cat(catId), node = (subId && cat(subId)) || c;
-    const acc = S.settings.showAccounts ? (qa.acc || node.acc || c.acc || 'main') : 'main';
-    tx = { type: qa.type, date: qa.date, amount, cat: catId, sub: subId || null, acc: S.accounts.some(a => a.id === acc) ? acc : 'main', note: qa.note, tags: (qa.tags || []).filter(id => tagById(id)) };
-    if (node.debtId && S.debts.some(d => d.id === node.debtId)) tx.debtId = node.debtId;
-  }
-  let msg;
-  if (qa.mode === 'edit') {
-    const i = S.tx.findIndex(x => x.id === qa.id);
-    if (i >= 0) S.tx[i] = Object.assign({ id: qa.id, ts: qa.ts }, tx);
-    msg = 'Изменено';
-    save(); closeQA(); render(); toast(msg);
-  } else {
-    tx.id = uid(); tx.ts = Date.now();
-    S.tx.push(tx); save();
-    const n = tx.type === 'transfer' ? 'Перевод' : (nodeOf(tx) || {}).name;
-    closeQA();
-    // если дата вне текущего периода — перелистнуть, чтобы операция была видна
-    const ri = rangeInfo();
-    if (ui.period !== 'all' && (tx.date < ri.from || tx.date > ri.to)) { ui.anchor = tx.date; if (ui.period === 'custom') ui.period = 'month'; }
-    render();
-    toast(`${tx.type === 'income' ? '+' : tx.type === 'expense' ? '−' : ''}${money(amount)} · ${n}`, { label: 'Отменить', fn: () => { S.tx = S.tx.filter(x => x.id !== tx.id); save(); render(); } });
-  }
-}
-
-/* ---------- category editor ---------- */
-function openCatEditor(init) { openSheet(catSheet(init)); }
-function catSheet(init) {
-  const ce = Object.assign({ id: null, parent: null, type: 'expense', name: '', hint: '', icon: '📁', color: COLORS[Math.floor(Math.random() * COLORS.length)], acc: '' }, init);
-  const sheetFn = () => {
-    const isSub = !!ce.parent, subs = ce.id && !isSub ? subsOf(ce.id) : [];
-    const html = `<label class="f">Название</label><input class="input" id="ce-name" value="${esc(ce.name)}" maxlength="40" placeholder="Например: Продукты">
-      <label class="f">Пояснение (необязательно)</label><input class="input" id="ce-hint" value="${esc(ce.hint)}" maxlength="40" placeholder="например: мама, бабушка">
-      <label class="f">Иконка (эмодзи)</label><input class="input" id="ce-icon" value="${esc(ce.icon)}" maxlength="8" style="font-size:24px;text-align:center;margin-bottom:8px">
-      <div class="emojis">${EMOJIS.map(e => `<button data-act="ce-emoji" data-e="${e}" class="${e === ce.icon ? 'on' : ''}">${e}</button>`).join('')}</div>
-      <label class="f">Цвет</label><div class="swatches">${COLORS.map(c => `<button class="sw ${c === ce.color ? 'on' : ''}" data-act="ce-color" data-c="${c}" style="background:${c}" aria-label="${c}"></button>`).join('')}<input type="color" id="ce-color" value="${validColor(ce.color)}" style="width:40px;height:40px;border:0;background:none;padding:0" data-change="ce-color"></div>
-      ${S.settings.showAccounts && ce.type === 'expense' || S.settings.showAccounts && ce.type === 'income' ? `<label class="f">Счёт по умолчанию</label><select class="input" id="ce-acc"><option value="">— не задан —</option>${S.accounts.map(a => `<option value="${a.id}" ${ce.acc === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select>` : ''}
-      ${!isSub && ce.type === 'expense' ? `<label class="f">Подкатегории</label><div class="list">${subs.map((s, i) => `<div class="li"><button class="row sp" data-act="ce-open" data-id="${s.id}" style="gap:12px;min-height:44px;text-align:left"><span class="ic" style="background:${tint(s.color)}">${esc(s.icon)}</span><span class="t"><b>${esc(s.name)}</b>${s.hint ? `<small>${esc(s.hint)}</small>` : ''}</span></button><button class="mini" data-act="ce-up" data-id="${s.id}">↑</button><button class="mini" data-act="ce-down" data-id="${s.id}">↓</button></div>`).join('') || '<div class="li"><small>Подкатегорий пока нет</small></div>'}</div>
-        <button class="btn block" style="margin-top:8px" data-act="ce-addsub">+ Подкатегория</button>` : ''}
-      <button class="btn primary block" style="margin-top:18px" data-act="ce-save">Сохранить</button>
-      ${ce.id ? `<button class="btn danger block" style="margin-top:10px" data-act="ce-del">Удалить ${isSub ? 'подкатегорию' : 'категорию'}</button>` : ''}`;
-    return { title: ce.id ? (isSub ? 'Подкатегория' : 'Категория') : (isSub ? 'Новая подкатегория' : 'Новая категория'), html, mount: () => { sheetFn.ce = ce; } };
-  };
-  sheetFn.ce = ce;
-  return sheetFn;
-}
-function ceCurrent() { const f = sheetStack[sheetStack.length - 1]; return f && f.ce; }
-function ceRead(ce) {
-  ce.name = $('#ce-name').value.trim(); ce.hint = $('#ce-hint').value.trim();
-  ce.icon = $('#ce-icon').value.trim() || '📁';
-  const a = $('#ce-acc'); if (a) ce.acc = a.value;
-}
-function ceCommit(ce) {
-  ceRead(ce);
-  if (!ce.name) { toast('Введи название'); return false; }
-  ce.color = validColor(ce.color);
-  if (ce.id) {
-    const c = cat(ce.id); Object.assign(c, { name: ce.name, hint: ce.hint, icon: ce.icon, color: ce.color, acc: ce.acc });
-    if (c.debtId) { const d = S.debts.find(x => x.id === c.debtId); if (d) { d.name = c.name; d.icon = c.icon; } }
-  } else {
-    ce.id = 'c_' + uid();
-    S.cats.push({ id: ce.id, name: ce.name, hint: ce.hint, icon: ce.icon, color: ce.color, parent: ce.parent, type: ce.type, acc: ce.acc });
-  }
-  save(); return true;
-}
-function moveCat(id, d) {
-  const c = cat(id), sibs = S.cats.filter(x => x.parent === c.parent && x.type === c.type);
-  const i = sibs.indexOf(c), j = i + d;
-  if (j < 0 || j >= sibs.length) return;
-  const a = S.cats.indexOf(c), b = S.cats.indexOf(sibs[j]);
-  [S.cats[a], S.cats[b]] = [S.cats[b], S.cats[a]]; save();
-}
-function deleteCat(id) {
-  const c = cat(id), ids = [id, ...subsOf(id).map(s => s.id)];
-  const used = S.tx.filter(x => ids.includes(x.cat) || ids.includes(x.sub)).length;
-  const msg = c.parent ? `Удалить подкатегорию «${c.name}»?${used ? ` ${used} операций останутся в категории «${cat(c.parent).name}» без подкатегории.` : ''}`
-    : `Удалить категорию «${c.name}» вместе с подкатегориями?${used ? ` ${used} операций переедут в «Прочее» (или останутся без категории).` : ''}`;
-  if (!confirm(msg)) return false;
-  const fallback = c.type === 'income' ? cat('inc_other') : cat('other');
-  S.tx.forEach(x => {
-    if (c.parent) { if (x.sub === id) x.sub = null; }
-    else if (ids.includes(x.cat)) { if (fallback && fallback.id !== id) { x.cat = fallback.id; x.sub = null; } else { x.sub = null; } }
-  });
-  S.cats = S.cats.filter(x => !ids.includes(x.id));
-  S.rules = S.rules.filter(r => !ids.includes(r.cat) && !ids.includes(r.sub));
-  ids.forEach(i => delete S.budgets[i]);
-  S.debts.forEach(d => { if (ids.includes(d.sub)) d.sub = ''; });
-  save(); return true;
-}
-let catTab = 'expense';
-function catsSheet() {
-  const list = tops(catTab);
-  return {
-    title: 'Категории',
-    html: `<div class="tabs"><button class="${catTab === 'expense' ? 'on' : ''}" data-act="cats-tab" data-t="expense">Расходы</button><button class="${catTab === 'income' ? 'on' : ''}" data-act="cats-tab" data-t="income">Доходы</button></div>
-      <div class="list">${list.map(c => `<div class="li"><button class="row sp" data-act="cat-open" data-id="${c.id}" style="gap:12px;min-height:48px;text-align:left"><span class="ic" style="background:${tint(c.color)}">${esc(c.icon)}</span><span class="t"><b>${esc(c.name)}</b><small>${esc(c.hint ? c.hint + ' · ' : '')}${catTab === 'expense' ? subsOf(c.id).length + ' подкат.' : 'доход'}</small></span></button><button class="mini" data-act="cat-up" data-id="${c.id}">↑</button><button class="mini" data-act="cat-down" data-id="${c.id}">↓</button></div>`).join('')}</div>
-      <button class="btn primary block" style="margin-top:14px" data-act="cat-new">+ Новая категория</button>`,
-  };
-}
-
 /* ---------- accounts ---------- */
 function accsSheet() {
   return {
@@ -923,43 +995,62 @@ function accSheet(id) {
   fn.accId = id; return fn;
 }
 
-/* ---------- budgets ---------- */
 
-/* ---------- tags editor ---------- */
-function tagsSheet() {
+/* ---------- списки (настройки): «На кого», «Где», «На что», «Доходы» ---------- */
+function listsSheet() {
+  const d = ui.listTab, arr = S.dims[d];
+  const tabs = ['who', 'where', 'what', 'income'].map(k => `<button class="${d === k ? 'on' : ''}" data-act="lists-tab" data-t="${k}">${DIMS[k].title}</button>`).join('');
+  const intro = { who: 'Первый уровень: на кого или на что-то «своё» ушли деньги. «Я» — всегда первый, «Командировка» — всегда последняя.', where: 'Второй уровень: в каком месте или канале заплатил.', what: 'Третий уровень: что купил. Тап по пункту в быстром вводе сразу сохраняет трату. «Где обычно» подставится само.', income: 'Источники дохода — для вкладки «Доход».' }[d];
   return {
-    title: 'Цели',
-    html: `<div class="hint">Цель траты — отдельно от категории и подкатегории. Её можно поставить на любую операцию. Можно выбрать несколько.</div>
-      <div class="list">${(S.tags || []).map(t => `<div class="li"><button class="row sp" data-act="tag-edit" data-id="${t.id}" style="gap:12px;min-height:48px;text-align:left"><span class="ic" style="background:${tint(t.color)}">${esc(t.icon)}</span><span class="t"><b>${esc(t.name)}</b>${t.hint ? `<small>${esc(t.hint)}</small>` : ''}</span></button><button class="mini" data-act="tag-up" data-id="${t.id}">↑</button><button class="mini" data-act="tag-down" data-id="${t.id}">↓</button></div>`).join('') || '<div class="li"><small>Целей пока нет</small></div>'}</div>
-      <button class="btn primary block" style="margin-top:14px" data-act="tag-new">+ Новая цель</button>`,
+    title: 'Списки',
+    html: `<div class="tabs sm">${tabs}</div><div class="hint" style="margin-top:0">${intro}</div>
+      <div class="list">${arr.map(t => `<div class="li"><button class="row sp" data-act="item-edit" data-d="${d}" data-id="${esc(t.id)}" style="gap:12px;min-height:48px;text-align:left"><span class="ic" style="background:${tint(t.color)}">${esc(t.icon)}</span><span class="t"><b>${esc(t.name)}</b>${t.hint ? `<small>${esc(t.hint)}</small>` : ''}</span></button>${t.first || t.last ? '<span class="mini" style="opacity:.35;display:grid;place-items:center">📌</span>' : `<button class="mini" data-act="item-up" data-d="${d}" data-id="${esc(t.id)}">↑</button><button class="mini" data-act="item-down" data-d="${d}" data-id="${esc(t.id)}">↓</button>`}</div>`).join('')}</div>
+      <button class="btn primary block" style="margin-top:14px" data-act="item-new" data-d="${d}">＋ Добавить в «${DIMS[d].title}»</button>`,
   };
 }
-function tagEditSheet(init) {
-  const te = Object.assign({ id: null, name: '', hint: '', icon: '🏷️', color: COLORS[Math.floor(Math.random() * COLORS.length)] }, init || {});
+function itemSheet(d, init) {
+  const te = Object.assign({ id: null, name: '', hint: '', icon: '🏷️', color: COLORS[Math.floor(Math.random() * COLORS.length)], defWhere: '', acc: '' }, init || {});
+  te.dim = d;
   const fn = () => ({
-    title: te.id ? 'Цель' : 'Новая цель',
+    title: te.id ? te.name || DIMS[d].title : 'Новый пункт',
     html: `<label class="f">Название</label><input class="input" id="te-name" value="${esc(te.name)}" maxlength="40" placeholder="Например: Дача">
       <label class="f">Пояснение (необязательно)</label><input class="input" id="te-hint" value="${esc(te.hint)}" maxlength="40" placeholder="например: Рязань">
       <label class="f">Иконка</label><input class="input" id="te-icon" value="${esc(te.icon)}" maxlength="8" style="font-size:24px;text-align:center;margin-bottom:8px">
       <div class="emojis">${EMOJIS.map(e => `<button data-act="te-emoji" data-e="${e}" class="${e === te.icon ? 'on' : ''}">${e}</button>`).join('')}</div>
       <label class="f">Цвет</label><div class="swatches">${COLORS.map(c => `<button class="sw ${c === te.color ? 'on' : ''}" data-act="te-color" data-c="${c}" style="background:${c}"></button>`).join('')}<input type="color" id="te-color" value="${validColor(te.color)}" style="width:40px;height:40px;border:0;background:none;padding:0" data-change="te-color"></div>
+      ${d === 'what' ? `<label class="f">Где обычно (подставляется, пока нет истории)</label><select class="input" id="te-where"><option value="">— не задано —</option>${S.dims.where.map(w => `<option value="${w.id}" ${te.defWhere === w.id ? 'selected' : ''}>${esc(w.icon + ' ' + w.name)}</option>`).join('')}</select>` : ''}
+      ${(d === 'what' || d === 'income') && S.settings.showAccounts ? `<label class="f">Счёт по умолчанию</label><select class="input" id="te-acc"><option value="">— авто —</option>${S.accounts.map(a => `<option value="${a.id}" ${te.acc === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select>` : ''}
+      ${te.debt ? '<div class="hint">Этот пункт связан с разделом «Долги»: при выборе спросит, какой долг платишь.</div>' : ''}
       <button class="btn primary block" style="margin-top:18px" data-act="te-save">Сохранить</button>
-      ${te.id ? '<button class="btn danger block" style="margin-top:10px" data-act="te-del">Удалить цель</button>' : ''}`,
-    mount: () => { fn.te = te; },
+      ${te.id && !te.locked ? '<button class="btn danger block" style="margin-top:10px" data-act="te-del">Удалить</button>' : (te.id ? '<div class="hint">Системный пункт — удалить нельзя, но можно переименовать.</div>' : '')}`,
   });
   fn.te = te; return fn;
 }
 function teCurrent() { const f = sheetStack[sheetStack.length - 1]; return f && f.te; }
-function moveTag(id, d) {
-  const i = S.tags.findIndex(t => t.id === id), j = i + d;
-  if (i < 0 || j < 0 || j >= S.tags.length) return;
-  [S.tags[i], S.tags[j]] = [S.tags[j], S.tags[i]]; save();
+function moveItem(d, id, dir) {
+  const arr = S.dims[d], i = arr.findIndex(t => t.id === id), j = i + dir;
+  if (i < 0 || j < 0 || j >= arr.length || arr[j].first || arr[j].last || arr[i].first || arr[i].last) return;
+  [arr[i], arr[j]] = [arr[j], arr[i]]; save();
+}
+function deleteItem(d, id) {
+  const it = item(d, id); if (!it || it.locked) return false;
+  const f = F(d), n = S.tx.filter(x => x[f] === id).length, to = item(d, DIMS[d].fb);
+  if (!confirm(`Удалить «${it.name}»?${n ? ` ${n} операций перейдут в «${to ? to.name : 'без метки'}».` : ''}`)) return false;
+  S.tx.forEach(x => { if (x[f] === id) x[f] = DIMS[d].fb; });
+  S.dims[d] = S.dims[d].filter(x => x.id !== id);
+  S.rules.forEach(r => { if (d === 'where' && r.whereId === id) r.whereId = ''; if (d === 'what' && r.whatId === id) r.whatId = ''; if (d === 'income' && r.incId === id) r.incId = ''; });
+  S.rules = S.rules.filter(r => r.whereId || r.whatId || r.incId);
+  S.dims.what.forEach(w => { if (w.defWhere === id) w.defWhere = ''; });
+  delete S.budgets[d + ':' + id];
+  if (ui.f[d] === id) ui.f[d] = ''; if (d === 'who' && ui.whoView === id) ui.whoView = '';
+  save(); return true;
 }
 
 function budgetsSheet() {
   return {
     title: 'Лимиты на месяц',
-    html: `<div class="hint">Пусто или 0 — без лимита. Прогресс виден на «Отчётах» и в списке категорий.</div><div class="list">${tops('expense').map(c => `<div class="li"><span class="ic" style="background:${tint(c.color)}">${esc(c.icon)}</span><span class="t"><b>${esc(c.name)}</b></span><input class="input" data-bud="${c.id}" inputmode="numeric" placeholder="без лимита" value="${S.budgets[c.id] || ''}" style="width:130px;text-align:right;min-height:44px"></div>`).join('')}</div>
+    html: `<div class="hint">Пусто или 0 — без лимита. Лимиты независимы: можно ограничить и человека («Жена»), и место («Магазины»), и статью («Кофе»). Прогресс — на «Отчётах», а на главной — у сектора круга.</div>
+      ${['who', 'where', 'what'].map(d => `<div class="tgroup" style="margin:12px 4px 4px;text-transform:uppercase;font-size:12px;color:var(--muted)">${DIMS[d].title}</div><div class="list">${S.dims[d].map(c => `<div class="li"><span class="ic" style="background:${tint(c.color)}">${esc(c.icon)}</span><span class="t"><b>${esc(c.name)}</b></span><input class="input" data-bud="${d}:${esc(c.id)}" inputmode="numeric" placeholder="без лимита" value="${S.budgets[d + ':' + c.id] || ''}" style="width:130px;text-align:right;min-height:44px"></div>`).join('')}</div>`).join('')}
       <button class="btn primary block" style="margin-top:16px" data-act="bud-save">Сохранить</button>`,
   };
 }
@@ -973,40 +1064,46 @@ function debtSheet(id) {
     html: `<label class="f">Название</label><input class="input" id="db-name" value="${esc(d.name)}" maxlength="40" placeholder="Например: Кредитка">
       <label class="f">Иконка</label><input class="input" id="db-icon" value="${esc(d.icon || '🏦')}" maxlength="8" style="font-size:24px;text-align:center">
       <label class="f">Остаток долга сейчас, ₽</label><input class="input" id="db-rest" inputmode="decimal" value="${rest || ''}" placeholder="0">
-      <div class="hint">${id ? `Уже выплачено через приложение: ${money(paid)}. Остаток можно менять в любой момент.` : 'Будет создана подкатегория в «Долги и кредиты» — платежи по ней уменьшают остаток.'}</div>
+      <div class="hint">${id ? `Уже выплачено через приложение: ${money(paid)}. Остаток можно менять в любой момент.` : 'Платежи выбираются в быстром вводе: «На что» → «Платёж по долгу» → этот долг.'}</div>
       <button class="btn primary block" style="margin-top:14px" data-act="db-save">Сохранить</button>
       ${id ? '<button class="btn danger block" style="margin-top:10px" data-act="db-del">Удалить долг</button>' : ''}`,
   });
   fn.debtId = id; return fn;
 }
-function histSheet(id) {
-  const d = S.debts.find(x => x.id === id);
-  return () => { const l = S.tx.filter(x => x.debtId === id).sort(cmpTx); return { title: 'Платежи: ' + d.name, html: l.length ? `<div class="list">${l.map(x => `<button class="li" data-act="edit" data-id="${x.id}"><span class="t"><b>${x.date.split('-').reverse().join('.')}</b><small>${esc(x.note || '')}</small></span><b>${money(x.amount)}</b></button>`).join('')}</div>` : '<div class="empty">Платежей нет</div>' }; };
-}
+
 
 /* ---------- rules ---------- */
 function autoCat(text, type) {
   const t = String(text || '').toLowerCase();
   for (const r of S.rules) {
     if (!r.kw || !t.includes(r.kw.toLowerCase())) continue;
-    const c = cat(r.cat); if (!c || c.type !== type) continue;
-    return { cat: c.id, sub: r.sub && cat(r.sub) && cat(r.sub).parent === c.id ? r.sub : null };
+    if (type === 'income') { if (r.incId && item('income', r.incId)) return { incId: r.incId }; continue; }
+    if (!r.whereId && !r.whatId) continue;
+    const whatId = item('what', r.whatId) ? r.whatId : 'what_other';
+    const whereId = item('where', r.whereId) ? r.whereId : defaultWhere(whatId);
+    return { whereId, whatId };
   }
-  return type === 'income' ? { cat: 'inc_other', sub: null } : { cat: 'other', sub: null };
+  return type === 'income' ? { incId: 'inc_other' } : { whereId: 'where_other', whatId: 'what_other' };
 }
-const catOpts = (sel) => ['expense', 'income'].map(t => `<optgroup label="${t === 'expense' ? 'Расходы' : 'Доходы'}">${tops(t).map(c => `<option value="${c.id}" ${sel === c.id ? 'selected' : ''}>${esc(c.icon + ' ' + c.name)}</option>`).join('')}</optgroup>`).join('');
+const dimOpts = (d, sel, none) => `<option value="">${none}</option>` + S.dims[d].map(c => `<option value="${esc(c.id)}" ${sel === c.id ? 'selected' : ''}>${esc(c.icon + ' ' + c.name)}</option>`).join('');
 function rulesSheet() {
   return {
-    title: 'Правила категорий',
-    html: `<div class="hint">Если в описании операции есть слово — она получит эту категорию. Сверху вниз, первое совпадение выигрывает. Без совпадений: расход → «Прочее», доход → «Прочий доход».</div>
-      <div class="list">${S.rules.map(r => `<div class="rule" data-rule="${r.id}"><input class="input" data-r="kw" value="${esc(r.kw)}" placeholder="слово из описания"><select class="input" data-r="cat">${catOpts(r.cat)}</select>
-        <select class="input" data-r="sub"><option value="">— без подкатегории —</option>${subsOf(r.cat).map(s => `<option value="${s.id}" ${r.sub === s.id ? 'selected' : ''}>${esc(s.icon + ' ' + s.name)}</option>`).join('')}</select><button class="btn danger sm" data-act="rule-del" data-id="${r.id}" style="min-height:44px">Удалить</button></div>`).join('') || '<div class="li"><small>Правил нет</small></div>'}</div>
+    title: 'Правила для импорта',
+    html: `<div class="hint">Если в описании операции есть слово — она получит это «Где» и «На что» (для доходов — источник). Сверху вниз, первое совпадение выигрывает. Без совпадений: расход → «Прочее / Прочее», доход → «Прочий доход». «На кого» при импорте всегда «Я» — потом можно поправить.</div>
+      <div class="list">${S.rules.map(r => `<div class="rule" data-rule="${r.id}"><input class="input" data-r="kw" value="${esc(r.kw)}" placeholder="слово из описания">
+        <select class="input" data-r="whereId">${dimOpts('where', r.whereId, '— Где: не задано —')}</select>
+        <select class="input" data-r="whatId">${dimOpts('what', r.whatId, '— На что: не задано —')}</select>
+        <select class="input" data-r="incId">${dimOpts('income', r.incId, '— Для доходов: не задано —')}</select>
+        <button class="btn danger sm" data-act="rule-del" data-id="${r.id}" style="min-height:44px">Удалить</button></div>`).join('') || '<div class="li"><small>Правил нет</small></div>'}</div>
       <button class="btn primary block" style="margin-top:12px" data-act="rule-add">+ Правило</button>
-      <button class="btn block" style="margin-top:8px" data-act="rule-apply">Применить к операциям в «Прочее»</button>`,
+      <button class="btn block" style="margin-top:8px" data-act="rule-apply">Применить к операциям «Прочее»</button>`,
   };
 }
+function histSheet(id) {
+  const d = S.debts.find(x => x.id === id);
+  return () => { const l = S.tx.filter(x => x.debtId === id).sort(cmpTx); return { title: 'Платежи: ' + d.name, html: l.length ? `<div class="list">${l.map(x => `<button class="li" data-act="edit" data-id="${x.id}"><span class="t"><b>${x.date.split('-').reverse().join('.')}</b><small>${esc(x.note || '')}</small></span><b>${money(x.amount)}</b></button>`).join('')}</div>` : '<div class="empty">Платежей нет</div>' }; };
+}
 
-/* ---------- CSV import ---------- */
 let imp = null;
 function decodeBuf(buf) {
   let text, enc = 'UTF-8';
@@ -1074,6 +1171,7 @@ function impSetup(text, enc, name) {
   const sign = rows.slice(header ? 1 : 0).some(r => parseAmount(r[map.amount]) < 0) ? 'sign' : 'allexp';
   imp = { name, enc, delim, rows, header, map, sign, skipDup: true, cols };
 }
+
 function impItems() {
   const dupSet = new Set(S.tx.map(x => `${x.date}|${x.type}|${x.amount}|${(x.note || '').toLowerCase()}`));
   const items = []; let bad = 0, dup = 0;
@@ -1088,18 +1186,18 @@ function impItems() {
     const c = autoCat(note, type);
     const key = `${date}|${type}|${amount}|${note.toLowerCase()}`;
     const isDup = dupSet.has(key); if (isDup) dup++;
-    items.push({ date, type, amount, note, cat: c.cat, sub: c.sub, dup: isDup });
+    items.push(Object.assign({ date, type, amount, note, dup: isDup }, c));
   });
   return { items, bad, dup };
 }
 function importSheet() {
-  if (!imp) return { title: 'Импорт CSV', html: `<div class="hint">Выбери файл выписки (.csv). Разделитель ; или , и кодировка UTF-8 / Windows-1251 определятся сами. Дальше — сопоставление колонок и предпросмотр.</div>
+  if (!imp) return { title: 'Импорт CSV', html: `<div class="hint">Выбери файл выписки (.csv). Разделитель ; или , и кодировка UTF-8 / Windows-1251 определятся сами. Дальше — сопоставление колонок и предпросмотр: «Где» и «На что» подставятся по правилам.</div>
     <label class="btn primary block" style="margin-top:8px">Выбрать файл CSV<input type="file" accept=".csv,.txt,text/csv,text/plain" hidden data-change="imp-file"></label>
-    <button class="btn block" style="margin-top:10px" data-act="m-rules">Правила автокатегорий →</button>` };
+    <button class="btn block" style="margin-top:10px" data-act="m-rules">Правила для импорта →</button>` };
   const { items, bad, dup } = impItems();
-  const colOpt = (sel, none) => (none ? `<option value="-1" ${sel < 0 ? 'selected' : ''}>— нет —</option>` : '') + Array.from({ length: imp.cols }, (_, i) => `<option value="${i}" ${sel === i ? 'selected' : ''}>${i + 1}: ${esc(((imp.header ? imp.rows[0][i] : imp.rows[0][i]) || '').slice(0, 24))}</option>`).join('');
+  const colOpt = (sel, none) => (none ? `<option value="-1" ${sel < 0 ? 'selected' : ''}>— нет —</option>` : '') + Array.from({ length: imp.cols }, (_, i) => `<option value="${i}" ${sel === i ? 'selected' : ''}>${i + 1}: ${esc((imp.rows[0][i] || '').slice(0, 24))}</option>`).join('');
   const use = items.filter(i => !(imp.skipDup && i.dup));
-  const label = it => { const c = cat(it.cat), s = it.sub && cat(it.sub); return esc((s || c).icon + ' ' + (s ? s.name : c.name)); };
+  const label = it => it.type === 'income' ? esc(nodeFor('income', it.incId).icon + ' ' + nodeFor('income', it.incId).name) : esc(nodeFor('where', it.whereId).name + ' → ' + nodeFor('what', it.whatId).icon + ' ' + nodeFor('what', it.whatId).name);
   return {
     title: 'Импорт CSV',
     html: `<div class="hint">${esc(imp.name)} · ${imp.enc} · разделитель «${imp.delim === '\t' ? 'TAB' : imp.delim}» · строк: ${imp.rows.length}</div>
@@ -1110,10 +1208,10 @@ function importSheet() {
       <label class="f">Знак суммы</label><select class="input" data-change="imp-sign">${[['sign', 'Минус — расход, плюс — доход'], ['inv', 'Плюс — расход, минус — доход'], ['allexp', 'Всё — расходы'], ['allinc', 'Всё — доходы']].map(o => `<option value="${o[0]}" ${imp.sign === o[0] ? 'selected' : ''}>${o[1]}</option>`).join('')}</select>
       <label class="switch" style="display:flex;min-height:46px;margin-top:6px"><span>Пропускать дубликаты (${dup})</span><input type="checkbox" data-change="imp-dup" ${imp.skipDup ? 'checked' : ''} style="width:26px;height:26px;accent-color:#22b35e"></label>
       <div class="card" style="margin:8px 0 0;padding:10px"><b>К импорту: ${use.length}</b> <small>· не распознано строк: ${bad}</small>
-      <table class="pv"><tr><th>Дата</th><th>Описание → категория</th><th class="r">₽</th></tr>${use.slice(0, 12).map(i => `<tr><td>${i.date.slice(5).split('-').reverse().join('.')}</td><td>${esc(i.note.slice(0, 40))}<br><small>${label(i)}</small></td><td class="r ${i.type === 'income' ? 'pos' : ''}">${i.type === 'income' ? '+' : '−'}${nf.format(i.amount)}</td></tr>`).join('')}</table>${use.length > 12 ? `<small>…и ещё ${use.length - 12}</small>` : ''}</div>
+      <table class="pv"><tr><th>Дата</th><th>Описание → где → на что</th><th class="r">₽</th></tr>${use.slice(0, 12).map(i => `<tr><td>${i.date.slice(5).split('-').reverse().join('.')}</td><td>${esc(i.note.slice(0, 40))}<br><small>${label(i)}</small></td><td class="r ${i.type === 'income' ? 'pos' : ''}">${i.type === 'income' ? '+' : '−'}${nf.format(i.amount)}</td></tr>`).join('')}</table>${use.length > 12 ? `<small>…и ещё ${use.length - 12}</small>` : ''}</div>
       <button class="btn primary block" style="margin-top:14px" data-act="imp-go" ${use.length ? '' : 'disabled'}>Импортировать ${use.length}</button>
       <button class="btn block" style="margin-top:8px" data-act="imp-reset">Другой файл</button>
-      <button class="btn block" style="margin-top:8px" data-act="m-rules">Правила автокатегорий →</button>`,
+      <button class="btn block" style="margin-top:8px" data-act="m-rules">Правила для импорта →</button>`,
   };
 }
 
@@ -1123,19 +1221,25 @@ function download(name, text, mime) {
   a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
-function exportCSV() {
+function csvText() {
   const q = v => { v = String(v ?? ''); return /[";\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
-  const rows = [['Дата', 'Тип', 'Категория', 'Подкатегория', 'Сумма', 'Счёт', 'Куда', 'Заметка', 'цель']];
+  const rows = [['дата', 'сумма', 'на_кого', 'где', 'на_что', 'заметка']];
   [...S.tx].sort(cmpTx).forEach(x => {
-    const c = cat(x.cat), s = cat(x.sub);
-    const signed = x.type === 'expense' ? -x.amount : x.amount;
-    rows.push([x.date.split('-').reverse().join('.'), { expense: 'Расход', income: 'Доход', transfer: 'Перевод' }[x.type], c ? c.name : '', s ? s.name : '', String(signed).replace('.', ','), account(x.acc).name, x.to ? account(x.to).name : '', x.note || '', tagsOf(x).map(id => tagLabel(tagById(id))).join(', ')]);
+    const date = x.date.split('-').reverse().join('.');
+    let who = '', where = '', what = '', sum;
+    if (x.type === 'expense') { who = nodeFor('who', x.whoId).name; where = nodeFor('where', x.whereId).name; what = nodeFor('what', x.whatId).name; sum = -x.amount; }
+    else if (x.type === 'income') { what = nodeFor('income', x.incId).name; where = 'Доход'; sum = x.amount; }
+    else { where = 'Между счетами'; what = `${account(x.acc).name} → ${account(x.to).name}`; sum = x.amount; }
+    rows.push([date, String(sum).replace('.', ','), who, where, what, x.note || '']);
   });
-  download(`budget-${iso(new Date())}.csv`, '\uFEFF' + rows.map(r => r.map(q).join(';')).join('\r\n'), 'text/csv;charset=utf-8');
+  return '\uFEFF' + rows.map(r => r.map(q).join(';')).join('\r\n');
+}
+function exportCSV() {
+  download(`budget-${iso(new Date())}.csv`, csvText(), 'text/csv;charset=utf-8');
   toast(`Экспортировано: ${S.tx.length}`);
 }
 function exportJSON() {
-  download(`budget-backup-${iso(new Date())}.json`, JSON.stringify({ app: 'budget-tracker', version: 2, exported: new Date().toISOString(), data: S }, null, 1), 'application/json');
+  download(`budget-backup-${iso(new Date())}.json`, JSON.stringify({ app: 'budget-tracker', version: 3, exported: new Date().toISOString(), data: S }, null, 1), 'application/json');
   toast('Резервная копия скачана');
 }
 function restoreFromFile(file) {
@@ -1143,8 +1247,9 @@ function restoreFromFile(file) {
   fr.onload = () => {
     try {
       const j = JSON.parse(fr.result), d = j && j.data ? j.data : j;
-      if (!d || !Array.isArray(d.tx) || !Array.isArray(d.cats)) throw new Error('это не копия «Бюджета»');
+      if (!d || !Array.isArray(d.tx) || !(Array.isArray(d.cats) || d.dims)) throw new Error('это не копия «Бюджета»');
       if (!confirm(`Заменить текущие данные копией? В копии: ${d.tx.length} операций. Текущие данные будут потеряны.`)) return;
+      try { localStorage.setItem('budget-tracker-backup-before-restore', JSON.stringify(S)); } catch (e) {}
       S = migrate(d); save(); render(); toast('Данные восстановлены');
     } catch (e) { toast('Не удалось восстановить: ' + e.message); }
   };
@@ -1156,52 +1261,55 @@ function loadDemo() {
   S = seedData(); S.settings.showAccounts = true; S.accounts.find(a => a.id === 'vtb').initial = 140000; S.accounts.find(a => a.id === 'yandex').initial = 60000;
   let seed = 7; const rnd = () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
   const ri = (a, b) => Math.round((a + rnd() * (b - a)) / 10) * 10;
+  const pick = a => a[Math.floor(rnd() * a.length)];
   const now = new Date(), tx = [];
-  const add = (date, type, cat_, sub, amount, note = '', acc = 'vtb', tags) => {
-    const c = cat(cat_), s = sub && cat(sub), node = s || c;
-    const auto = autoTagFor(cat_, sub);
-    tx.push({ id: uid() + tx.length, ts: tx.length, type, date: iso(date), amount, cat: cat_, sub: sub || null, acc, note, debtId: node && node.debtId, tags: tags && tags.length ? tags : (auto ? [auto] : []) });
+  const add = (date, who, where, what, amount, note = '', acc = 'vtb', debtId) => {
+    const o = { id: uid() + tx.length, ts: tx.length, type: 'expense', date: iso(date), amount, whoId: who, whereId: 'where_' + where, whatId: 'what_' + what, acc, note };
+    if (debtId) o.debtId = debtId; tx.push(o);
   };
+  const inc = (date, incId, amount, note, acc = 'vtb') => tx.push({ id: uid() + tx.length, ts: tx.length, type: 'income', date: iso(date), amount, incId, acc, note });
   for (let k = 3; k >= 0; k--) {
     const first = new Date(now.getFullYear(), now.getMonth() - k, 1), last = k === 0 ? now.getDate() : new Date(now.getFullYear(), now.getMonth() - k + 1, 0).getDate();
     const D = d => new Date(first.getFullYear(), first.getMonth(), d);
-    if (last >= 5) { add(D(5), 'income', 'inc_salary', null, 92000, 'Зарплата'); add(D(5), 'expense', 'bills', 'bills_s2', 28000, 'Алименты'); add(D(5), 'expense', 'bills', 'bills_s1', 700, 'Интернет'); }
+    if (last >= 5) { inc(D(5), 'inc_salary', 92000, 'Зарплата'); add(D(5), 'who_sasha', 'bills', 'alimony', 28000, 'Алименты'); add(D(5), 'who_me', 'bills', 'internet', 700, 'Интернет'); }
     if (last >= 6) tx.push({ id: uid() + 'tr' + k, ts: 999, type: 'transfer', date: iso(D(6)), amount: 30000, acc: 'vtb', to: 'yandex', note: 'на накопительный' });
-    if (last >= 20) add(D(20), 'income', 'inc_salary', null, 68000, 'Аванс');
-    if (last >= 3) add(D(3), 'expense', 'bills', 'bills_s0', 650, 'МТС');
-    if (last >= 10) add(D(10), 'expense', 'debts', 'debts_ozon', 4500, 'Платёж Ozon');
-    if (last >= 12) add(D(12), 'expense', 'debts', 'debts_split', 3000, 'Сплит');
-    if (k === 0) add(D(Math.min(2, last)), 'expense', 'world', 'world_s0', 70000, 'Глушитель', 'vtb', ['tag_kawa']);
-    if (k === 2) add(D(Math.min(11, last)), 'expense', 'world', 'world_s0', 12000, 'Экипировка', 'vtb', ['tag_kawa']);
-    add(D(Math.min(4, last)), 'expense', 'market', 'market_s0', 2400, 'Масло для мотоцикла', 'vtb', ['tag_kawa']);
-    add(D(Math.min(3, last)), 'expense', 'market', 'market_s0', 3200, 'Инструмент для гаража', 'vtb', ['tag_garage']);
-    add(D(Math.min(5, last)), 'expense', 'other', null, ri(800, 2500), 'Хозтовары домой', 'vtb', ['tag_home']);
-    if (last >= 14) { add(D(14), 'expense', 'world', 'world_s1', 3000, 'Grok'); add(D(8), 'expense', 'world', 'world_s0', 4500, 'FK Moto'); }
-    if (last >= 22) add(D(22), 'income', 'inc_other', null, 1900 + ri(0, 600), 'Проценты Яндекс', 'yandex');
+    if (last >= 20) inc(D(20), 'inc_salary', 68000, 'Аванс');
+    if (last >= 3) add(D(3), 'who_me', 'bills', 'mts', 650, 'МТС');
+    if (last >= 10) add(D(10), 'who_me', 'bills', 'debt', 4500, 'Платёж Ozon', 'vtb', 'd_ozon');
+    if (last >= 12) add(D(12), 'who_me', 'bills', 'debt', 3000, 'Сплит', 'vtb', 'd_split');
+    if (k === 0) add(D(Math.min(2, last)), 'who_kawa', 'world', 'parts', 70000, 'Глушитель');
+    if (k === 2) add(D(Math.min(11, last)), 'who_kawa', 'world', 'clothes', 12000, 'Экипировка');
+    add(D(Math.min(4, last)), 'who_kawa', 'market', 'parts', 2400, 'Масло для мотоцикла');
+    add(D(Math.min(3, last)), 'who_garage', 'market', 'tools', 3200, 'Инструмент для гаража');
+    add(D(Math.min(5, last)), 'who_home', 'market', 'appliances', ri(1800, 6500), 'Бытовая техника');
+    if (last >= 14) { add(D(14), 'who_me', 'world', 'subs', 3000, 'Grok'); add(D(8), 'who_me', 'world', 'subs', 4500, 'FK Moto'); }
+    if (last >= 22) inc(D(22), 'inc_other', 1900 + ri(0, 600), 'Проценты Яндекс', 'yandex');
     for (let d = 1; d <= last; d++) {
-      if (rnd() < 0.85) add(D(d), 'expense', 'shops', 'shops_s0', ri(300, 2200), 'Пятёрочка');
-      if (rnd() < 0.5) add(D(d), 'expense', 'shops', 'shops_s1', ri(150, 360), 'Кофе');
-      if (rnd() < 0.25) add(D(d), 'expense', 'shops', 'shops_s2', ri(280, 520), 'Шаурма');
-      if (rnd() < 0.14) add(D(d), 'expense', 'market', ['market_s0', 'market_s1', 'market_s2', 'market_s3'][Math.floor(rnd() * 4)], ri(600, 5500), 'Ozon');
-      if (rnd() < 0.10) add(D(d), 'expense', 'wife', ['wife_s0', 'wife_s1', 'wife_s2', 'wife_s3'][Math.floor(rnd() * 4)], ri(1500, 9000), '');
-      if (rnd() < 0.08) add(D(d), 'expense', 'kids', rnd() < 0.55 ? 'kids_s0' : 'kids_s1', ri(500, 3500), '');
-      if (rnd() < 0.06) add(D(d), 'expense', 'family', ['family_s0', 'family_s1', 'family_s2'][Math.floor(rnd() * 3)], ri(800, 4000), '');
-      if (rnd() < 0.07) add(D(d), 'expense', 'office', ['office_s0', 'office_s1', 'office_s2'][Math.floor(rnd() * 3)], ri(200, 1800), 'командировка');
-      if (rnd() < 0.05) add(D(d), 'expense', 'other', null, ri(300, 2500), '');
+      if (rnd() < 0.85) add(D(d), 'who_me', 'shops', 'food', ri(300, 2200), 'Пятёрочка');
+      if (rnd() < 0.5) add(D(d), 'who_me', 'cafe', 'coffee', ri(150, 360), 'Кофе');
+      if (rnd() < 0.25) add(D(d), 'who_me', 'cafe', 'fast', ri(280, 520), 'Шаурма');
+      if (rnd() < 0.14) add(D(d), 'who_me', 'market', pick(['daily', 'electronics', 'clothes', 'sport']), ri(600, 5500), 'Ozon');
+      if (rnd() < 0.10) { const w = pick([['pharm', 'meds'], ['shops', 'gifts'], ['transfer', 'other'], ['shops', 'food']]); add(D(d), 'who_wife', w[0], w[1], ri(1500, 9000), ''); }
+      if (rnd() < 0.08) add(D(d), rnd() < 0.55 ? 'who_artem' : 'who_sasha', pick(['transfer', 'shops']), pick(['other', 'gifts']), ri(500, 3500), '');
+      if (rnd() < 0.06) { const w = pick([['pharm', 'meds'], ['shops', 'food'], ['transfer', 'other']]); add(D(d), 'who_family', w[0], w[1], ri(800, 4000), ''); }
+      if (rnd() < 0.07) { const w = pick([['shops', 'stationery'], ['cafe', 'fast'], ['cafe', 'coffee']]); add(D(d), 'who_trip', w[0], w[1], ri(200, 1800), 'командировка'); }
+      if (rnd() < 0.05) add(D(d), 'who_me', 'other', 'other', ri(300, 2500), '');
     }
   }
   S.tx = tx;
   const targets = { d_ozon: 28000, d_split: 16000 };
   S.debts.forEach(d => { d.initial = targets[d.id] + debtPaid(d.id); });
-  S.budgets = { shops: 28000, market: 15000, wife: 20000, bills: 32000 };
-  ui.period = 'month'; ui.anchor = iso(new Date()); ui.cat = ''; ui.sub = '';
+  S.budgets = { 'where:where_shops': 28000, 'where:where_market': 15000, 'who:who_wife': 20000, 'where:where_bills': 32000 };
+  ui.period = 'month'; ui.anchor = iso(new Date()); ui.f = { who: '', where: '', what: '' }; ui.order = ['who', 'where', 'what'];
   save();
 }
 
+
 /* ---------- events ---------- */
 const val = id => ($(id) || {}).value;
+const pickEmoji = (el, scope) => { document.querySelectorAll(scope + ' button').forEach(b => b.classList.toggle('on', b === el)); };
 function act(a, el) {
-  const id = el.dataset.id;
+  const id = el.dataset.id, d = el.dataset.d;
   switch (a) {
     case 'nav': ui.screen = el.dataset.s; render(); window.scrollTo(0, 0); break;
     case 'add': openQA(); break;
@@ -1209,83 +1317,58 @@ function act(a, el) {
     case 'rshift': shiftAnchor(+el.dataset.d, 'month'); render(); break;
     case 'rgo': ui.anchor = `${el.dataset.y}-${pad(+el.dataset.m + 1)}-01`; render(); break;
     case 'rtoggle': ui.repOpen[id] = !ui.repOpen[id]; render(); break;
-    case 'slice':
-      if (!ui.cat) { ui.cat = id; ui.sub = ''; }
-      else ui.sub = ui.sub === id ? '' : (id === '_none' ? '' : id);
-      ui.limit = 60; render(); break;
-    case 'drill-up': if (ui.sub) ui.sub = ''; else ui.cat = ''; render(); break;
+    case 'dim-top': ui.order = [d, ...DIM_ORDER.filter(x => x !== d)]; ui.f = { who: '', where: '', what: '' }; ui.limit = 60; render(); break;
+    case 'slice': { if (id === '_none') break; const dd = donutDim(); ui.f[dd] = ui.f[dd] === id ? '' : id; ui.limit = 60; render(); break; }
+    case 'pill-who': ui.f.who = ui.f.who === id ? '' : id; ui.limit = 60; render(); break;
+    case 'drill-up': { const p = ui.order.filter(x => ui.f[x]); if (p.length) ui.f[p[p.length - 1]] = ''; render(); break; }
     case 'more-tx': ui.limit += 60; render(); break;
     case 'edit': { const x = S.tx.find(t => t.id === id); if (x) openQA({ edit: x }); break; }
+    case 'who-open': ui.whoView = id; ui.screen = 'who'; render(); window.scrollTo(0, 0); break;
+    case 'who-back': ui.whoView = ''; render(); window.scrollTo(0, 0); break;
     /* quick add */
     case 'qa-close': closeQA(); break;
-    case 'qa-type': if (qa.type !== el.dataset.t) { qa.type = el.dataset.t; qa.cat = null; qa.sub = null; if (qa.type === 'transfer') { qa.acc = null; setTransferDefaults(); } else if (qa.mode === 'new') qa.acc = null; updateQA(); } break;
+    case 'qa-type': if (qa.type !== el.dataset.t) { qa.type = el.dataset.t; if (qa.type === 'transfer') { qa.acc = null; setTransferDefaults(); } else if (qa.mode === 'new') qa.acc = null; updateQA(); } break;
     case 'key': qaKey(el.dataset.k); break;
     case 'qa-date': qa.date = el.dataset.v; updateQA(); break;
-    case 'qa-cat': {
-      if (qa.type === 'income') { qa.cat = id; applyAutoTag(id, null); qaSave(id, null); break; }
-      qa.cat = id; qa.sub = null;
-      applyAutoTag(id, null);
-      if (!subsOf(id).length) qaSave(id, null); else updateQA();
-      break;
+    case 'qa-who': qa.who = id; updateQA(); break;
+    case 'qa-where': qa.where = qa.where === id ? null : id; updateQA(); break;
+    case 'qa-what': {
+      qa.what = id; const w = item('what', id);
+      if (w && w.debt) { qa.debtId = qa.debtId && S.debts.some(x => x.id === qa.debtId) ? qa.debtId : (S.debts.length === 1 ? S.debts[0].id : null); updateQA(); break; }
+      qa.debtId = null; qaSave(); break;
     }
-    case 'qa-sub': applyAutoTag(qa.cat, id || null); qaSave(qa.cat, id || null); break;
-    case 'qa-back': {
-      const was = autoTagFor(qa.cat, qa.sub);
-      qa.cat = null; qa.sub = null;
-      if (was && qa.tags.length === 1 && qa.tags[0] === was) qa.tags = [];
-      updateQA(); break;
-    }
-    case 'qa-tag': {
-      const i = (qa.tags || []).indexOf(id);
-      if (i >= 0) qa.tags.splice(i, 1); else (qa.tags || (qa.tags = [])).push(id);
-      updateQA(); break;
-    }
+    case 'qa-debt': qa.debtId = id; qaSave(); break;
+    case 'qa-back': qa.what = null; qa.debtId = null; updateQA(); break;
+    case 'qa-inc': qa.inc = id; qaSave(); break;
+    case 'qa-add': openMini(d); break;
+    case 'mini-cancel': closeMini(); break;
+    case 'mini-ok': miniCommit(); break;
+    case 'mini-emoji': mini.icon = el.dataset.e; $('#md-icon').value = mini.icon; pickEmoji(el, '.mini-emojis'); break;
+    case 'mini-color': mini.color = el.dataset.c; document.querySelectorAll('#mini .sw').forEach(b => b.classList.toggle('on', b === el)); break;
     case 'qa-from': qa.acc = id; if (qa.to === id) qa.to = (S.accounts.find(x => x.id !== id) || {}).id; updateQA(); break;
     case 'qa-to': qa.to = id; if (qa.acc === id) qa.acc = (S.accounts.find(x => x.id !== id) || {}).id; updateQA(); break;
-    case 'qa-ok': qaSave(qa.cat, qa.sub); break;
+    case 'qa-ok': qaSave(); break;
     case 'qa-del': if (confirm('Удалить операцию?')) { const x = S.tx.find(t => t.id === qa.id); S.tx = S.tx.filter(t => t.id !== qa.id); save(); closeQA(); if (sheetStack.length) refreshSheet(); render(); toast('Удалено', { label: 'Вернуть', fn: () => { if (x) { S.tx.push(x); save(); render(); } } }); } break;
     /* sheets */
     case 'sheet-close': closeSheet(); break;
     case 'sheet-pop': popSheet(); break;
-    case 'm-cats': openSheet(catsSheet); break;
-    case 'm-tags': openSheet(tagsSheet); break;
-    case 'tag-open': ui.tagView = id; ui.screen = 'tags'; render(); window.scrollTo(0, 0); break;
-    case 'tag-back': ui.tagView = ''; render(); window.scrollTo(0, 0); break;
-    case 'goto-tag': ui.tagView = id; ui.screen = 'tags'; render(); window.scrollTo(0, 0); break;
-    case 'tag-edit': openSheet(tagEditSheet(Object.assign({}, tagById(id)))); break;
-    case 'tag-new': openSheet(tagEditSheet(null)); break;
-    case 'tag-up': moveTag(id, -1); refreshSheet(); break;
-    case 'tag-down': moveTag(id, 1); refreshSheet(); break;
-    case 'te-emoji': { const te = teCurrent(); te.icon = el.dataset.e; $('#te-icon').value = te.icon; document.querySelectorAll('.emojis button').forEach(b => b.classList.toggle('on', b === el)); break; }
-    case 'te-color': { const te = teCurrent(); te.color = el.dataset.c; $('#te-color').value = te.color; document.querySelectorAll('.sw').forEach(b => b.classList.toggle('on', b === el)); break; }
+    case 'm-list': ui.listTab = DIMS[el.dataset.t] ? el.dataset.t : 'who'; openSheet(listsSheet); break;
+    case 'lists-tab': ui.listTab = el.dataset.t; refreshSheet(); break;
+    case 'item-edit': openSheet(itemSheet(d, Object.assign({}, item(d, id)))); break;
+    case 'item-new': openSheet(itemSheet(d, null)); break;
+    case 'item-up': moveItem(d, id, -1); refreshSheet(); break;
+    case 'item-down': moveItem(d, id, 1); refreshSheet(); break;
+    case 'te-emoji': { const te = teCurrent(); te.icon = el.dataset.e; $('#te-icon').value = te.icon; pickEmoji(el, '.emojis'); break; }
+    case 'te-color': { const te = teCurrent(); te.color = el.dataset.c; $('#te-color').value = te.color; document.querySelectorAll('.sheet-body .sw').forEach(b => b.classList.toggle('on', b === el)); break; }
     case 'te-save': {
-      const te = teCurrent(); te.name = ($('#te-name') || {}).value.trim(); te.hint = ($('#te-hint') || {}).value.trim(); te.icon = ($('#te-icon') || {}).value.trim() || '🏷️'; te.color = validColor(te.color);
+      const te = teCurrent(), dm = te.dim; te.name = val('#te-name').trim(); te.hint = val('#te-hint').trim(); te.icon = val('#te-icon').trim() || '🏷️'; te.color = validColor(te.color);
       if (!te.name) { toast('Введи название'); break; }
-      if (te.id) Object.assign(tagById(te.id), { name: te.name, hint: te.hint, icon: te.icon, color: te.color });
-      else S.tags.push({ id: 'tag_' + uid(), name: te.name, hint: te.hint, icon: te.icon, color: te.color });
+      const extra = {}; if (dm === 'what') extra.defWhere = val('#te-where') || ''; if (dm === 'what' || dm === 'income') { const ac = $('#te-acc'); if (ac) extra.acc = ac.value; }
+      if (te.id) Object.assign(item(dm, te.id), { name: te.name, hint: te.hint, icon: te.icon, color: te.color }, extra);
+      else insertItem(S.dims, dm, mkItem(dm + '_' + uid(), te.name, te.icon, te.color, Object.assign({ hint: te.hint }, extra)));
       save(); popSheet(); break;
     }
-    case 'te-del': {
-      const te = teCurrent(); if (!te || !te.id) break;
-      const n = S.tx.filter(x => tagsOf(x).includes(te.id)).length;
-      if (!confirm(`Удалить цель «${te.name}»?${n ? ` Она снимется с ${n} операций.` : ''}`)) break;
-      S.tx.forEach(x => { if (Array.isArray(x.tags)) x.tags = x.tags.filter(t => t !== te.id); });
-      S.tags = S.tags.filter(t => t.id !== te.id);
-      if (ui.tag === te.id) ui.tag = ''; if (ui.tagView === te.id) ui.tagView = '';
-      save(); popSheet(); break;
-    }
-    case 'cats-tab': catTab = el.dataset.t; refreshSheet(); break;
-    case 'cat-open': openCatEditor(Object.assign({}, cat(id))); break;
-    case 'cat-new': openCatEditor({ type: catTab }); break;
-    case 'cat-up': moveCat(id, -1); refreshSheet(); break;
-    case 'cat-down': moveCat(id, 1); refreshSheet(); break;
-    case 'ce-emoji': { const ce = ceCurrent(); ce.icon = el.dataset.e; $('#ce-icon').value = ce.icon; document.querySelectorAll('.emojis button').forEach(b => b.classList.toggle('on', b === el)); break; }
-    case 'ce-color': { const ce = ceCurrent(); ce.color = el.dataset.c; $('#ce-color').value = ce.color; document.querySelectorAll('.sw').forEach(b => b.classList.toggle('on', b === el)); break; }
-    case 'ce-save': { const ce = ceCurrent(); if (ceCommit(ce)) popSheet(); break; }
-    case 'ce-addsub': { const ce = ceCurrent(); if (!ceCommit(ce)) break; openCatEditor({ parent: ce.id, type: ce.type, color: cat(ce.id).color }); break; }
-    case 'ce-open': { const ce = ceCurrent(); if (!ceCommit(ce)) break; openCatEditor(Object.assign({}, cat(id))); break; }
-    case 'ce-up': case 'ce-down': { const ce = ceCurrent(); if (!ceCommit(ce)) break; moveCat(id, a === 'ce-up' ? -1 : 1); refreshSheet(); break; }
-    case 'ce-del': { const ce = ceCurrent(); if (deleteCat(ce.id)) popSheet(); break; }
+    case 'te-del': { const te = teCurrent(); if (te && te.id && deleteItem(te.dim, te.id)) popSheet(); break; }
     case 'amt-mode': S.settings.amountInput = el.dataset.v === 'pad' ? 'pad' : 'phone'; save(); render(); break;
     case 'm-accs': openSheet(accsSheet); break;
     case 'acc-open': openSheet(accSheet(id)); break;
@@ -1307,18 +1390,25 @@ function act(a, el) {
     case 'budgets': openSheet(budgetsSheet); break;
     case 'bud-save': { document.querySelectorAll('[data-bud]').forEach(i => { const v = parseAmount(i.value); if (v > 0) S.budgets[i.dataset.bud] = v; else delete S.budgets[i.dataset.bud]; }); save(); popSheet(); toast('Лимиты сохранены'); break; }
     case 'm-rules': if (sheetStack[sheetStack.length - 1] !== rulesSheet) openSheet(rulesSheet); break;
-    case 'rule-add': S.rules.push({ id: uid(), kw: '', cat: 'other', sub: '' }); save(); refreshSheet(); break;
+    case 'rule-add': S.rules.push({ id: uid(), kw: '', whereId: 'where_other', whatId: 'what_other', incId: '' }); save(); refreshSheet(); break;
     case 'rule-del': S.rules = S.rules.filter(r => r.id !== id); save(); refreshSheet(); break;
     case 'rule-apply': {
-      let n = 0; S.tx.forEach(x => { if (x.type !== 'transfer' && (x.cat === 'other' || x.cat === 'inc_other') && x.note) { const c = autoCat(x.note, x.type); if (c.cat !== x.cat || c.sub) { x.cat = c.cat; x.sub = c.sub; n++; } } });
+      let n = 0; S.tx.forEach(x => {
+        if (x.type === 'expense' && x.whatId === 'what_other' && x.note) { const c = autoCat(x.note, 'expense'); if (c.whatId !== 'what_other' || c.whereId !== x.whereId) { x.whatId = c.whatId; x.whereId = c.whereId; n++; } }
+        else if (x.type === 'income' && x.incId === 'inc_other' && x.note) { const c = autoCat(x.note, 'income'); if (c.incId !== x.incId) { x.incId = c.incId; n++; } }
+      });
       save(); toast(`Перекатегоризировано: ${n}`); break;
     }
     case 'm-import': imp = null; openSheet(importSheet); break;
     case 'imp-reset': imp = null; refreshSheet(); break;
     case 'imp-go': {
       const { items } = impItems(), use = items.filter(i => !(imp.skipDup && i.dup));
-      use.forEach((i, k) => S.tx.push({ id: uid() + k, ts: Date.now() + k, type: i.type, date: i.date, amount: i.amount, cat: i.cat, sub: i.sub, acc: 'main', note: i.note, tags: [] }));
-      if (use.length) { ui.period = 'month'; ui.anchor = use.map(i => i.date).sort().pop(); ui.cat = ''; ui.sub = ''; }
+      use.forEach((i, k) => {
+        const o = { id: uid() + k, ts: Date.now() + k, type: i.type, date: i.date, amount: i.amount, acc: 'main', note: i.note };
+        if (i.type === 'income') o.incId = i.incId; else { o.whoId = 'who_me'; o.whereId = i.whereId; o.whatId = i.whatId; }
+        S.tx.push(o);
+      });
+      if (use.length) { ui.period = 'month'; ui.anchor = use.map(i => i.date).sort().pop(); ui.f = { who: '', where: '', what: '' }; }
       save(); imp = null; closeSheet(); ui.screen = 'home'; render(); toast(`Импортировано: ${use.length}`); break;
     }
     case 'm-export': exportCSV(); break;
@@ -1326,8 +1416,8 @@ function act(a, el) {
     case 'm-restore': $('#restore-file').click(); break;
     case 'm-install': if (installEvt) { installEvt.prompt(); installEvt = null; render(); } break;
     case 'm-demo': if (confirm('Заменить ВСЕ данные демо-примером? Сначала сделай резервную копию, если там что-то важное.')) { loadDemo(); render(); toast('Демо-данные загружены'); } break;
-    case 'm-wipe': if (confirm('Стереть ВСЕ операции и настройки? Это не откатить (резервная копия спасёт).')) { S = seedData(); save(); ui.cat = ''; ui.sub = ''; ui.tag = ''; ui.tagView = ''; render(); toast('Всё очищено'); } break;
-    case 'debt-pay': { const d = S.debts.find(x => x.id === id); if (!d || !cat(d.sub)) { toast('У долга нет подкатегории — пересохрани его'); break; } openQA({ type: 'expense', cat: cat(d.sub).parent, sub: d.sub }); break; }
+    case 'm-wipe': if (confirm('Стереть ВСЕ операции и настройки? Это не откатить (резервная копия спасёт).')) { S = seedData(); save(); ui.f = { who: '', where: '', what: '' }; ui.whoView = ''; render(); toast('Всё очищено'); } break;
+    case 'debt-pay': { const dd = S.debts.find(x => x.id === id); if (!dd) break; openQA({ type: 'expense', what: 'what_debt', where: 'where_bills', debtId: dd.id }); break; }
     case 'debt-edit': openSheet(debtSheet(id)); break;
     case 'debt-add': openSheet(debtSheet(null)); break;
     case 'debt-hist': openSheet(histSheet(id)); break;
@@ -1336,22 +1426,15 @@ function act(a, el) {
       if (!name) { toast('Введи название'); break; }
       const icon = val('#db-icon').trim() || '🏦', restV = Math.max(0, parseAmount(val('#db-rest')) || 0);
       const cur = f.debtId ? S.debts.find(x => x.id === f.debtId) : null;
-      if (cur) { cur.name = name; cur.icon = icon; cur.initial = round2(restV + debtPaid(cur.id)); const s = cat(cur.sub); if (s) { s.name = name; s.icon = icon; } }
-      else {
-        let parent = cat('debts');
-        if (!parent) { S.cats.push({ id: 'debts', name: 'Долги и кредиты', hint: '', icon: '🏦', color: '#f97316', parent: null, type: 'expense', acc: '' }); parent = cat('debts'); }
-        const did = 'd_' + uid(), sid = 'c_' + uid();
-        S.cats.push({ id: sid, name, hint: '', icon, color: mix(parent.color, ((subsOf('debts').length % 5) - 2) * 0.14), parent: 'debts', type: 'expense', acc: '', debtId: did });
-        S.debts.push({ id: did, name, icon, initial: restV, sub: sid });
-      }
+      if (cur) { cur.name = name; cur.icon = icon; cur.initial = round2(restV + debtPaid(cur.id)); }
+      else S.debts.push({ id: 'd_' + uid(), name, icon, initial: restV });
       save(); popSheet(); break;
     }
     case 'db-del': {
-      const f = sheetStack[sheetStack.length - 1], d = S.debts.find(x => x.id === f.debtId); if (!d) break;
-      if (!confirm(`Удалить долг «${d.name}»? Платежи останутся в операциях как обычные расходы.`)) break;
-      S.tx.forEach(x => { if (x.debtId === d.id) delete x.debtId; });
-      const s = cat(d.sub); if (s) { delete s.debtId; if (!S.tx.some(x => x.sub === s.id)) S.cats = S.cats.filter(c => c.id !== s.id); }
-      S.debts = S.debts.filter(x => x.id !== d.id); save(); popSheet(); break;
+      const f = sheetStack[sheetStack.length - 1], dd = S.debts.find(x => x.id === f.debtId); if (!dd) break;
+      if (!confirm(`Удалить долг «${dd.name}»? Платежи останутся в операциях как обычные расходы.`)) break;
+      S.tx.forEach(x => { if (x.debtId === dd.id) delete x.debtId; });
+      S.debts = S.debts.filter(x => x.id !== dd.id); save(); popSheet(); break;
     }
   }
 }
@@ -1365,15 +1448,12 @@ document.addEventListener('change', e => {
   const v = el.value;
   switch (el.dataset.change) {
     case 'period': ui.period = v; ui.limit = 60; if (v === 'custom') { const r = rangeInfo(); ui.from = r.from; ui.to = r.to; } render(); break;
-    case 'fcat': ui.cat = v; ui.sub = ''; ui.limit = 60; render(); break;
-    case 'fsub': ui.sub = v; render(); break;
-    case 'ftag': ui.tag = v; ui.limit = 60; render(); break;
+    case 'fdim': ui.f[el.dataset.d] = v; ui.limit = 60; render(); break;
     case 'from': ui.from = v; if (ui.to && v > ui.to) ui.to = v; render(); break;
     case 'to': ui.to = v; if (ui.from && v < ui.from) ui.from = v; render(); break;
     case 'qa-date': if (v) { qa.date = v; updateQA(); } break;
     case 'qa-acc': qa.acc = v || null; updateQA(); break;
-    case 'ce-color': { const ce = ceCurrent(); ce.color = v; document.querySelectorAll('.sw').forEach(b => b.classList.remove('on')); break; }
-    case 'te-color': { const te = teCurrent(); te.color = v; document.querySelectorAll('.sw').forEach(b => b.classList.remove('on')); break; }
+    case 'te-color': { const te = teCurrent(); te.color = v; document.querySelectorAll('.sheet-body .sw').forEach(b => b.classList.remove('on')); break; }
     case 'acc-toggle': S.settings.showAccounts = el.checked; save(); render(); break;
     case 'imp-file': { const f = el.files[0]; if (!f) break; f.arrayBuffer().then(buf => { const d = decodeBuf(buf); impSetup(d.text, d.enc, f.name); refreshSheet(); }); break; }
     case 'imp-header': imp.header = el.checked; refreshSheet(); break;
@@ -1386,20 +1466,19 @@ document.addEventListener('change', e => {
 document.addEventListener('change', e => {
   const el = e.target; if (!el.dataset || !el.dataset.r) return;
   const row = el.closest('[data-rule]'), r = S.rules.find(x => x.id === row.dataset.rule); if (!r) return;
-  if (el.dataset.r === 'kw') r.kw = el.value.trim();
-  if (el.dataset.r === 'cat') { r.cat = el.value; r.sub = ''; save(); refreshSheet(); return; }
-  if (el.dataset.r === 'sub') r.sub = el.value;
+  if (el.dataset.r === 'kw') r.kw = el.value.trim(); else r[el.dataset.r] = el.value;
   save();
 });
 document.addEventListener('change', e => { if (e.target.id === 'restore-file' && e.target.files[0]) { restoreFromFile(e.target.files[0]); e.target.value = ''; } });
 document.addEventListener('input', e => { if (e.target.id === 'qa-note' && qa) qa.note = e.target.value; });
 document.addEventListener('keydown', e => {
   if (!qa) { if (e.key === 'Escape' && sheetStack.length) closeSheet(); return; }
+  if (mini) { if (e.key === 'Escape') { closeMini(); } else if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); miniCommit(); } return; }
   if (e.key === 'Escape') { closeQA(); return; }
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') { if (e.key === 'Enter' && (e.target.id === 'qa-note' || e.target.id === 'qa-amt')) { e.preventDefault(); e.target.blur(); } return; }
   if (/^[0-9]$/.test(e.key) || e.key === ',' || e.key === '.') qaKey(e.key);
   else if (e.key === 'Backspace') qaKey('del');
-  else if (e.key === 'Enter') qaSave(qa.cat, qa.sub);
+  else if (e.key === 'Enter') qaSave();
 });
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; if (ui.screen === 'more') render(); });
 
@@ -1407,11 +1486,12 @@ window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); instal
 S = load();
 const params = new URLSearchParams(location.search);
 if (params.get('demo') === '1' && !S.tx.length) loadDemo();
-if (params.get('screen')) ui.screen = params.get('screen');
+if (params.get('screen')) ui.screen = params.get('screen') === 'tags' ? 'who' : params.get('screen');
 render();
-window.__budget = { get state() { return S; }, loadDemo, render, ui, migrate, seedData, usePhoneKb, openQA, parseAmtInput, formatAmtDisplay };
+window.__budget = { get state() { return S; }, loadDemo, render, ui, migrate, seedData, usePhoneKb, openQA, parseAmtInput, formatAmtDisplay, csvText };
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   navigator.serviceWorker.register('sw.js').catch(e => console.warn('SW:', e));
 }
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 })();
+

@@ -215,3 +215,43 @@ body.qa-open #toast{bottom:calc(30px + var(--sb) + var(--kb, 0px))}
 .gpill b{white-space:nowrap;font-weight:700}
 .gchip{display:inline-flex;align-items:center;gap:3px;margin:3px 4px 0 0;padding:1px 7px 1px 5px;border-radius:8px;font-size:11px;font-weight:600;line-height:1.35;vertical-align:middle}
 .tx .nm .gchip{max-width:100%}
+
+/* ---------- v3: «На кого → Где → На что» ---------- */
+.qa-sec{padding:4px 12px 6px}
+.qa-sec-h{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);margin:8px 2px 6px}
+.qa-sec-h .n{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;background:var(--green);color:#04210f;font-size:12px;letter-spacing:0}
+.qa-sec-h small{text-transform:none;letter-spacing:0;font-weight:500;opacity:.75;font-size:12px}
+.chips.who{flex-wrap:wrap;row-gap:6px;overflow:visible}
+.chips.who .tchip small{font-size:11px;color:var(--muted);margin-left:2px}
+.tchip.add,.wt.add,.tile.add{border-style:dashed;border-color:#3a4a41;color:#7cf0a6}
+.tchip.add{font-size:18px;min-width:44px;justify-content:center;font-weight:700}
+.wgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.wt{display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:3px;min-height:68px;padding:6px 2px 4px;border-radius:14px;background:var(--card);border:2px solid transparent;text-align:center}
+.wt:active{background:var(--card2);transform:scale(.97)}
+.wt.on{border-color:var(--green)}
+.wt .wi{font-size:20px;width:34px;height:34px;border-radius:11px;display:grid;place-items:center;line-height:1}
+.wt .wn{font-size:11.5px;line-height:1.1;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
+.wt.add .wi{font-size:22px;font-weight:700;background:transparent}
+.qa-sec .qa-grid{padding:0;min-height:0;overflow:visible}
+.qa-grid.dense{gap:6px}
+.qa-grid.dense .tile{min-height:70px}
+.qa-grid.dense .tile .ti{width:38px;height:38px;font-size:22px}
+.qa-grid.dense .tile .tn{font-size:12.5px;-webkit-line-clamp:2}
+.tile.add .ti{background:transparent;font-size:26px;font-weight:700}
+.mini-dlg{position:absolute;inset:0;z-index:20;background:#000b;display:flex;align-items:flex-start;justify-content:center;padding:64px 14px 0;overflow-y:auto}
+.mini-card{width:100%;max-width:420px;background:var(--card);border:1px solid var(--line);border-radius:20px;padding:16px;box-shadow:0 12px 40px #000a}
+.mini-card h3{margin:0 0 12px;font-size:18px}
+.mini-emojis{gap:6px;flex:1}
+.mini-emojis button{width:36px;height:36px;font-size:19px;border-radius:10px}
+.mini-card .sw{width:34px;height:34px}
+.mini-card .swatches{gap:7px}
+.tabs.sm button{min-height:38px;font-size:14px;padding:0 6px}
+.tabs.sm{margin:6px 0 10px}
+.dim-row{gap:10px;margin-bottom:8px}
+.tabs.inl{margin:0;flex:0 0 auto}
+.tabs.inl button{flex:0 0 auto;padding:0 12px;min-height:34px;font-size:13.5px}
+.hint.ctr{text-align:center;margin:2px 0 6px}
+.hint.ord{margin:0 0 6px;font-weight:600;color:var(--text);opacity:.8}
+.cmp .chev{width:14px;flex:0 0 14px;color:var(--muted);font-size:12px}
+.cmp.lv1{background:#ffffff06}
+.cmp.lv2{background:#ffffff0b}

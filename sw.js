@@ -1,5 +1,5 @@
 // Service worker: офлайн-кэш оболочки приложения (stale-while-revalidate).
-const CACHE = 'budget-tracker-v2.2.0';
+const CACHE = 'budget-tracker-v3.0.0';
 const ASSETS = [
   './', './index.html', './app.js', './styles.css', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png',
