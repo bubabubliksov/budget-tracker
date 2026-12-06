@@ -496,8 +496,8 @@ function renderHome() {
   const donutCard = `<section class="card">
     <div class="row dim-row"><small class="sp">Показать по</small>${orderTabs().replace('class="tabs sm"', 'class="tabs sm inl"')}</div>
     ${crumb}
-    <div class="donut-wrap">${donutSvg(data, total)}${center}</div>
-    ${total ? `<div class="hint ctr">Разрез: <b>${DIMS[dd].title}</b>${nextD ? ` · тап по сектору → «${DIMS[nextD].title}»` : ''}</div><div class="legend">${legend}</div>` : `<div class="empty">${S.tx.length ? 'Нет операций за этот период' : 'Нажми зелёный «+», чтобы добавить первую трату'}</div>`}
+    <div class="donut-wrap${total ? '' : ' is-empty'}">${donutSvg(data, total)}${center}</div>
+    ${total ? `<div class="hint ctr">Разрез: <b>${DIMS[dd].title}</b>${nextD ? ` · тап по сектору → «${DIMS[nextD].title}»` : ''}</div><div class="legend">${legend}</div>` : (S.tx.length ? `<div class="empty-hero"><span class="ei">📭</span><b>Нет трат за этот период</b><small>Смени период или фильтры выше</small></div>` : `<div class="empty-hero"><span class="ei">✨</span><b>Пока ни одной траты</b><small>Нажми зелёный «+» внизу — сумма, «на&nbsp;что» — и&nbsp;готово</small></div>`)}
   </section>`;
 
   const accs = S.settings.showAccounts ? `<div class="accs">${S.accounts.map(a => { const b = accBalance(a.id); return `<div><small>${esc(a.icon)} ${esc(a.name)}</small><b class="${b < 0 ? 'neg' : ''}">${money(b)}</b></div>`; }).join('')}</div>` : '';
@@ -1325,7 +1325,7 @@ const pickEmoji = (el, scope) => { document.querySelectorAll(scope + ' button').
 function act(a, el) {
   const id = el.dataset.id, d = el.dataset.d;
   switch (a) {
-    case 'nav': ui.screen = el.dataset.s; render(); window.scrollTo(0, 0); break;
+    case 'nav': { ui.screen = el.dataset.s; render(); window.scrollTo(0, 0); const m = $('#main'); if (m) { m.classList.remove('enter'); void m.offsetWidth; m.classList.add('enter'); } break; }
     case 'add': openQA(); break;
     case 'shift': shiftAnchor(+el.dataset.d, ui.period); render(); break;
     case 'rshift': shiftAnchor(+el.dataset.d, 'month'); render(); break;

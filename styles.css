@@ -54,13 +54,15 @@ label.f{display:block;margin:12px 0 4px;font-size:13px;color:var(--muted)}
 .filters select.on{border-color:var(--green);color:#7cf0a6}
 
 /* donut */
-.donut-wrap{position:relative;width:min(300px,78vw);margin:4px auto 6px}
+.donut-wrap{position:relative;width:min(212px,56vw);margin:4px auto 6px}
+.donut-wrap.is-empty{width:min(150px,40vw)}
+.donut-wrap.is-empty .donut-c small{font-size:12px}.donut-wrap.is-empty .donut-c b{font-size:17px}
 .donut-wrap svg{width:100%;display:block}
 .slice{cursor:pointer;transition:opacity .2s}
 .slice.dim{opacity:.35}
-.donut-c{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:none;text-align:center;padding:0 22%}
+.donut-c{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:none;text-align:center;padding:0 18%}
 .donut-c small{font-size:13px}
-.donut-c b{font-size:24px;letter-spacing:-.5px}
+.donut-c b{font-size:21px;letter-spacing:-.5px;white-space:nowrap}
 .donut-c .ic{font-size:26px}
 .crumb{display:inline-flex;align-items:center;gap:6px;min-height:42px;padding:0 14px 0 10px;border-radius:21px;background:var(--card2);font-weight:600;margin-bottom:4px}
 .legend{margin-top:6px;padding:0 76px 12px 0}
@@ -104,6 +106,9 @@ label.f{display:block;margin:12px 0 4px;font-size:13px;color:var(--muted)}
 #nav svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
 #nav svg circle{fill:currentColor;stroke:none}
 #nav button.on{color:#59e08b}
+#nav svg{box-sizing:content-box;padding:3px 14px;border-radius:14px;transition:background .2s}
+#nav button.on svg{background:rgba(34,179,94,.16)}
+#nav button:active svg{background:rgba(255,255,255,.08)}
 #fab{position:fixed;z-index:25;width:68px;height:68px;border-radius:50%;background:linear-gradient(145deg,#2ed06f,#16923f);color:#fff;font-size:42px;font-weight:300;line-height:1;display:grid;place-items:center;padding-bottom:4px;box-shadow:0 8px 24px rgba(34,179,94,.5),0 2px 6px rgba(0,0,0,.5);bottom:calc(86px + var(--sb));right:max(18px,calc(50vw - 280px + 18px))}
 #fab:active{transform:scale(.93)}
 
@@ -169,7 +174,8 @@ input.qa-amt{appearance:none;-webkit-appearance:none;border:0;background:transpa
 .qa-top{display:flex;align-items:center;gap:6px;padding:8px 10px 0}
 .qa-top .x{width:46px;height:46px;border-radius:14px;font-size:22px;color:var(--muted)}
 .seg{flex:1;display:flex;background:var(--card);border-radius:14px;padding:3px;gap:3px}
-.seg button{flex:1;min-height:40px;border-radius:11px;color:var(--muted);font-weight:600;font-size:15px}
+.seg button{flex:1 1 auto;min-height:40px;padding:0 8px;border-radius:11px;color:var(--muted);font-weight:600;font-size:15px;white-space:nowrap}
+.seg button:nth-last-child(3):first-child,.seg button:nth-last-child(3)~button{font-size:14px;padding:0 6px}
 .seg button.on{background:var(--card2);color:var(--text)}
 .seg button.on.expense{color:var(--red)}.seg button.on.income{color:#5be48d}.seg button.on.transfer{color:var(--blue)}
 .qa-amt{text-align:center;font-size:48px;font-weight:700;letter-spacing:-1px;padding:6px 10px 2px;min-height:68px;white-space:nowrap;overflow:hidden}
@@ -255,3 +261,16 @@ body.qa-open #toast{bottom:calc(30px + var(--sb) + var(--kb, 0px))}
 .cmp .chev{width:14px;flex:0 0 14px;color:var(--muted);font-size:12px}
 .cmp.lv1{background:#ffffff06}
 .cmp.lv2{background:#ffffff0b}
+
+/* ---------- polish 2026-12-06 ---------- */
+/* мягкая подсказка, что ряд прокручивается вбок */
+.filters,.accs,.qa-meta .chips:not(.who){-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent);padding-right:28px}
+/* пустое состояние */
+.empty-hero{display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;padding:6px 18px 14px}
+.empty-hero .ei{width:56px;height:56px;border-radius:18px;display:grid;place-items:center;font-size:28px;background:#22b35e1f}
+.empty-hero b{font-size:16px}
+.empty-hero small{font-size:13.5px;max-width:260px}
+/* переход между вкладками */
+#main.enter{animation:fadein .22s ease-out}
+@keyframes fadein{from{opacity:0;transform:translateY(6px)}}
+@media (prefers-reduced-motion:reduce){#main.enter,.sheet-panel{animation:none}}
