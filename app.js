@@ -81,7 +81,7 @@ function seedDims() {
       mkItem('what_appliances', 'Бытовая техника', '📺', '#06b6d4', { defWhere: 'where_market' }),
       mkItem('what_mts', 'МТС', '📱', '#ef4444', { defWhere: 'where_bills' }),
       mkItem('what_internet', 'Интернет', '🌐', '#3b82f6', { defWhere: 'where_bills' }),
-      mkItem('what_subs', 'Подписки', '📲', '#06b6d4', { hint: 'FK Мото, Grok', defWhere: 'where_world' }),
+      mkItem('what_subs', 'Подписки', '📲', '#06b6d4', { defWhere: 'where_world' }),
       mkItem('what_alimony', 'Алименты', '⚖️', '#a855f7', { defWhere: 'where_bills', acc: 'vtb' }),
       mkItem('what_debt', 'Платёж по долгу', '🏦', '#f97316', { hint: 'Ozon, Сплит', defWhere: 'where_bills', debt: true, locked: true }),
       mkItem('what_other', 'Прочее', '📦', '#94a3b8', { locked: true }),
@@ -101,7 +101,7 @@ function seedRules() {
     ...['шаурма', 'kfc', 'burger', 'макдоналдс'].map(k => R(k, 'where_cafe', 'what_fast')),
     R('аптек', 'where_pharm', 'what_meds'),
     R('мтс', 'where_bills', 'what_mts'), R('mts', 'where_bills', 'what_mts'), R('алимент', 'where_bills', 'what_alimony'),
-    R('grok', 'where_world', 'what_subs'), R('fk moto', 'where_world', 'what_subs'),
+    R('grok', 'where_world', 'what_subs'), R('fk moto', 'where_world'), R('fc moto', 'where_world'), R('фк мото', 'where_world'),
     R('зарплата', '', '', 'inc_salary'),
   ];
 }
@@ -135,6 +135,20 @@ function insertItem(dims, d, it) {
 
 /* ---------- миграция v1/v2 → v3 ---------- */
 const LEGACY_WHO = { wife: 'who_wife', family: 'who_family', office: 'who_trip' };
+
+function patchFcMoto(d) {
+  if (!d) return d;
+  d.rules = Array.isArray(d.rules) ? d.rules : [];
+  const norm = s => String(s || '').toLowerCase().trim();
+  const fk = d.rules.find(r => norm(r.kw) === 'fk moto');
+  if (fk && fk.whatId === 'what_subs') fk.whatId = '';
+  ['fc moto', 'фк мото'].forEach(kw => {
+    if (!d.rules.some(r => norm(r.kw) === kw)) d.rules.push({ id: uid() + kw.length, kw, whereId: 'where_world', whatId: '', incId: '' });
+  });
+  const w = ((d.dims || {}).what || []).find(x => x.id === 'what_subs');
+  if (w && w.hint === 'FK Мото, Grok') w.hint = '';
+  return d;
+}
 function migrate(d) {
   if (!d || !Array.isArray(d.tx)) return seedData();
   if (Number(d.version) >= 3 && d.dims) return normalizeV3(d);
@@ -155,7 +169,7 @@ function normalizeV3(d) {
   d.settings = Object.assign({ showAccounts: false, amountInput: 'phone' }, d.settings || {});
   delete d.cats; delete d.tags;
   d.version = 3;
-  return d;
+  return patchFcMoto(d);
 }
 function fromLegacy(d) {
   const out = seedData();
@@ -217,7 +231,7 @@ function fromLegacy(d) {
         if (sn.startsWith('еда')) return { where: W('cafe'), what: T('fast'), who: 'who_trip' };
         return { where: W('other'), what: T('other'), who: 'who_trip' };
       case 'bills': return { where: W('bills'), what: tbl({ 'мтс': T('mts'), 'интернет': T('internet'), 'алименты': T('alimony') }, sn, s, T('other')) };
-      case 'world': return { where: W('world'), what: ['fk мото', 'grok'].includes(sn) ? T('subs') : tbl({}, sn, s, T('other')) };
+      case 'world': return { where: W('world'), what: sn === 'grok' ? T('subs') : (sn === 'fk мото' || sn === 'fc moto' || sn === 'фк мото') ? T('parts') : tbl({}, sn, s, T('other')) };
       case 'debts': return { where: W('bills'), what: T('debt'), who: sn === 'kawasaki' ? 'who_kawa' : sn === 'гараж' ? 'who_garage' : null };
       case 'other': return { where: W('other'), what: T('other') };
       default: // свои категории: категория → «Где», подкатегория → «На что»
@@ -255,7 +269,7 @@ function fromLegacy(d) {
   const bmap = { market: 'where:where_market', shops: 'where:where_shops', bills: 'where:where_bills', world: 'where:where_world', other: 'where:where_other', wife: 'who:who_wife', family: 'who:who_family', office: 'who:who_trip', debts: 'what:what_debt' };
   Object.entries(d.budgets || {}).forEach(([k, v]) => { const c = oc(k), key = c && bmap[keyOf(c)]; if (key && Number(v) > 0) out.budgets[key] = Number(v); });
   out.migratedFrom = Number(d.version) || 1;
-  return out;
+  return patchFcMoto(out);
 }
 function load() {
   let raw = null;
@@ -268,7 +282,7 @@ function load() {
         try { if (!localStorage.getItem(BK_KEY)) localStorage.setItem(BK_KEY, raw); } catch (e) { console.warn('backup failed', e); }
       }
       const s = migrate(d);
-      if (old) { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch (e) { console.warn(e); } }
+      try { const next = JSON.stringify(s); if (old || next !== raw) localStorage.setItem(KEY, next); } catch (e) { console.warn(e); }
       return s;
     } catch (e) { console.warn('load failed', e); try { localStorage.setItem('budget-tracker-corrupt-copy', raw); } catch (e2) {} }
   }
@@ -679,7 +693,7 @@ function renderMore() {
     ${it('m-demo', '🧪', 'Демо-данные', 'заменит все данные примером')}
     ${it('m-wipe', '🗑️', 'Стереть все данные', 'вернуть начальные списки')}
   </div></div>
-  <div class="hint" style="margin:14px 22px">Данные хранятся только на этом устройстве (localStorage). Делай резервную копию — например, раз в неделю.<br>Бюджет v3.0 · ${S.tx.length} операций${S.migratedFrom ? `<br>Данные перенесены из v${S.migratedFrom}. Копия до переноса лежит на этом устройстве (ключ ${BK_KEY}).` : ''}</div>
+  <div class="hint" style="margin:14px 22px">Данные хранятся только на этом устройстве (localStorage). Делай резервную копию — например, раз в неделю.<br>Бюджет v3.0.1 · ${S.tx.length} операций${S.migratedFrom ? `<br>Данные перенесены из v${S.migratedFrom}. Копия до переноса лежит на этом устройстве (ключ ${BK_KEY}).` : ''}</div>
   <input type="file" id="restore-file" accept=".json,application/json" hidden>`;
 }
 
@@ -1282,7 +1296,7 @@ function loadDemo() {
     add(D(Math.min(4, last)), 'who_kawa', 'market', 'parts', 2400, 'Масло для мотоцикла');
     add(D(Math.min(3, last)), 'who_garage', 'market', 'tools', 3200, 'Инструмент для гаража');
     add(D(Math.min(5, last)), 'who_home', 'market', 'appliances', ri(1800, 6500), 'Бытовая техника');
-    if (last >= 14) { add(D(14), 'who_me', 'world', 'subs', 3000, 'Grok'); add(D(8), 'who_me', 'world', 'subs', 4500, 'FK Moto'); }
+    if (last >= 14) { add(D(14), 'who_me', 'world', 'subs', 3000, 'Grok'); add(D(8), 'who_kawa', 'world', 'parts', 4500, 'FK Moto'); }
     if (last >= 22) inc(D(22), 'inc_other', 1900 + ri(0, 600), 'Проценты Яндекс', 'yandex');
     for (let d = 1; d <= last; d++) {
       if (rnd() < 0.85) add(D(d), 'who_me', 'shops', 'food', ri(300, 2200), 'Пятёрочка');
