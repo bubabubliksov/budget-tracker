@@ -169,7 +169,16 @@ function normalizeV3(d) {
   d.settings = Object.assign({ showAccounts: false, amountInput: 'phone' }, d.settings || {});
   delete d.cats; delete d.tags;
   d.version = 3;
+  normalizeHidden(d);
   return patchFcMoto(d);
+}
+/* v3.1: флаг hidden у пунктов списков. Только нормализация, операции не трогаем. */
+function normalizeHidden(d) {
+  ['who', 'where', 'what', 'income'].forEach(k => (d.dims[k] || []).forEach(x => {
+    if (x && typeof x === 'object') { if (x.hidden === true) x.hidden = true; else delete x.hidden; }
+  }));
+  const who = d.dims.who || [];
+  if (who.length && who.every(x => x.hidden)) { const me = who.find(x => x.id === 'who_me') || who[0]; delete me.hidden; }
 }
 function fromLegacy(d) {
   const out = seedData();
@@ -269,6 +278,7 @@ function fromLegacy(d) {
   const bmap = { market: 'where:where_market', shops: 'where:where_shops', bills: 'where:where_bills', world: 'where:where_world', other: 'where:where_other', wife: 'who:who_wife', family: 'who:who_family', office: 'who:who_trip', debts: 'what:what_debt' };
   Object.entries(d.budgets || {}).forEach(([k, v]) => { const c = oc(k), key = c && bmap[keyOf(c)]; if (key && Number(v) > 0) out.budgets[key] = Number(v); });
   out.migratedFrom = Number(d.version) || 1;
+  normalizeHidden(out);
   return patchFcMoto(out);
 }
 function load() {
@@ -298,6 +308,17 @@ function save() {
 const F = d => DIMS[d].field;
 const item = (d, id) => id ? S.dims[d].find(x => x.id === id) : undefined;
 const UNK = { name: 'Без метки', icon: '❔', color: '#64748b', hint: '' };
+/* v3.1: скрытые кнопки — не показываются в быстром вводе, история остаётся в отчётах */
+const visItems = (d, keep) => S.dims[d].filter(x => !x.hidden || x.id === keep);
+const itemTxCount = (d, id) => S.tx.filter(x => x[F(d)] === id).length;
+function firstVisibleWho() {
+  const me = item('who', 'who_me');
+  if (me && !me.hidden) return me.id;
+  const v = S.dims.who.find(x => !x.hidden);
+  return v ? v.id : (me ? me.id : (S.dims.who[0] || {}).id);
+}
+const LP_DIMS = ['who', 'where', 'what', 'income'];
+const lpCount = d => S.dims[d].filter(x => x.hidden).length;
 const nodeFor = (d, id) => (id && id !== '_none' && item(d, id)) || UNK;
 const account = id => S.accounts.find(a => a.id === id) || S.accounts[0];
 const debtPaid = id => round2(S.tx.filter(x => x.debtId === id).reduce((s, x) => s + x.amount, 0));
@@ -310,9 +331,9 @@ function dimSum(d, id, from, to) {
 function defaultWhere(whatId) {
   let best = null;
   for (const x of S.tx) if (x.type === 'expense' && x.whatId === whatId && x.whereId && item('where', x.whereId) && (!best || cmpTx(x, best) < 0)) best = x;
-  if (best) return best.whereId;
+  if (best && !item('where', best.whereId).hidden) return best.whereId;
   const w = item('what', whatId);
-  if (w && w.defWhere && item('where', w.defWhere)) return w.defWhere;
+  if (w && w.defWhere && item('where', w.defWhere) && !item('where', w.defWhere).hidden) return w.defWhere;
   return item('where', 'where_other') ? 'where_other' : (S.dims.where[0] || {}).id;
 }
 
@@ -594,7 +615,7 @@ function renderWho() {
   const ri = rangeInfo(), arrows = periodArrows();
   if (ui.whoView && item('who', ui.whoView)) return renderWhoDetail(ri, arrows);
   let periodTot = 0, allTot = 0;
-  const cards = S.dims.who.map(t => {
+  const cards = S.dims.who.filter(t => !t.hidden || S.tx.some(x => x.type === 'expense' && x.whoId === t.id)).map(t => {
     const per = dimSum('who', t.id, ri.from, ri.to), all = dimSum('who', t.id);
     periodTot += per; allTot += all;
     const cnt = S.tx.filter(x => x.type === 'expense' && x.whoId === t.id).length;
@@ -666,7 +687,7 @@ function renderDebts() {
 let installEvt = null;
 function renderMore() {
   const it = (act, ic, t, s = '', extra = '') => `<button class="li" data-act="${act}" ${extra}><span class="ic">${ic}</span><span class="t"><b>${t}</b>${s ? `<small>${s}</small>` : ''}</span><span class="ar">›</span></button>`;
-  const lst = (d, ic, s) => it('m-list', ic, `Список «${DIMS[d].title}»`, `${S.dims[d].length} · ${s}`, `data-t="${d}"`);
+  const lst = (d, ic, s) => it('m-list', ic, `Кнопки «${DIMS[d].title}»`, `${S.dims[d].length}${lpCount(d) ? ` · скрыто ${lpCount(d)}` : ''} · ${s}`, `data-t="${d}"`);
   return hero('Ещё') + `<div class="pad"><div class="list">
     <div class="li" style="flex-direction:column;align-items:stretch;gap:8px;min-height:auto;padding:12px 14px">
       <span class="t"><b>Ввод суммы</b><small>клавиатура телефона открывается сразу на сумме, списки остаются на экране</small></span>
@@ -675,7 +696,7 @@ function renderMore() {
         <button class="${usePhoneKb() ? '' : 'on'}" data-act="amt-mode" data-v="pad">Своя цифровая</button>
       </div>
     </div>
-  </div></div><div class="pad"><div class="list">
+  </div></div><div class="pad"><div class="sec-h">Кнопки</div><div class="list">
     ${lst('who', '🧑', 'Я, жена, дети, родители, Kawasaki…')}
     ${lst('where', '📍', 'маркетплейс, магазины, аптека…')}
     ${lst('what', '🧾', 'продукты, электроника, МТС…')}
@@ -693,7 +714,7 @@ function renderMore() {
     ${it('m-demo', '🧪', 'Демо-данные', 'заменит все данные примером')}
     ${it('m-wipe', '🗑️', 'Стереть все данные', 'вернуть начальные списки')}
   </div></div>
-  <div class="hint" style="margin:14px 22px">Данные хранятся только на этом устройстве (localStorage). Делай резервную копию — например, раз в неделю.<br>Бюджет v3.0.1 · ${S.tx.length} операций${S.migratedFrom ? `<br>Данные перенесены из v${S.migratedFrom}. Копия до переноса лежит на этом устройстве (ключ ${BK_KEY}).` : ''}</div>
+  <div class="hint" style="margin:14px 22px">Данные хранятся только на этом устройстве (localStorage). Скрыть или удалить кнопку: зажми её в быстром вводе или открой «Ещё» → «Кнопки».<br>Делай резервную копию — например, раз в неделю.<br>Бюджет v3.1.0 · ${S.tx.length} операций${S.migratedFrom ? `<br>Данные перенесены из v${S.migratedFrom}. Копия до переноса лежит на этом устройстве (ключ ${BK_KEY}).` : ''}</div>
   <input type="file" id="restore-file" accept=".json,application/json" hidden>`;
 }
 
@@ -792,7 +813,7 @@ function syncViewport() {
 
 function openQA(o = {}) {
   const t = o.edit;
-  const who0 = item('who', 'who_me') ? 'who_me' : (S.dims.who[0] || {}).id;
+  const who0 = firstVisibleWho();
   qa = t ? { mode: 'edit', id: t.id, ts: t.ts, type: t.type, amount: String(t.amount), who: t.whoId || null, where: t.whereId || null, what: t.whatId || null, inc: t.incId || null, debtId: t.debtId || null, date: t.date, note: t.note || '', acc: t.acc, to: t.to || null }
     : { mode: 'new', type: o.type || 'expense', amount: o.amount ? String(o.amount) : '', who: o.who || who0, where: o.where || null, what: o.what || null, inc: null, debtId: o.debtId || null, date: iso(new Date()), note: '', acc: null, to: null };
   if (qa.type === 'transfer' && !qa.to) setTransferDefaults();
@@ -864,7 +885,7 @@ function updateQA() {
   $('#qa-body').innerHTML = qaBody();
   if (scr) scr.scrollTop = st;
 }
-const tile = (act, id, n, on, extra = '') => `<button class="tile ${on ? 'on' : ''}" data-act="${act}" data-id="${esc(id)}" ${extra}><span class="ti" style="background:${tint(n.color)}">${esc(n.icon)}</span><span class="tn">${esc(n.name)}</span>${n.hint ? `<span class="th">${esc(n.hint)}</span>` : ''}</button>`;
+const tile = (act, id, n, on, extra = '') => `<button class="tile ${on ? 'on' : ''}" data-act="${act}" data-id="${esc(id)}" ${extra}${act === 'qa-what' || act === 'qa-inc' ? ` data-lp="${act === 'qa-inc' ? 'income' : 'what'}"` : ''}><span class="ti" style="background:${tint(n.color)}">${esc(n.icon)}</span><span class="tn">${esc(n.name)}</span>${n.hint ? `<span class="th">${esc(n.hint)}</span>` : ''}</button>`;
 const addTile = (d, cls = 'tile') => `<button class="${cls} add" data-act="qa-add" data-d="${d}" aria-label="Добавить в список «${esc((DIMS[d] || { title: 'Долги' }).title)}»">${cls === 'wt' ? '<span class="wi">＋</span><span class="wn">Добавить</span>' : '<span class="ti">＋</span><span class="tn">Добавить</span>'}</button>`;
 function qaBody() {
   if (qa.type === 'transfer') {
@@ -872,16 +893,16 @@ function qaBody() {
     return `<div class="qa-grid"><div class="tgroup">Откуда</div>${t('qa-from', qa.acc)}<div class="tgroup">Куда</div>${t('qa-to', qa.to)}<div class="tgroup" style="text-transform:none">Перевод между своими счетами — это не расход. Нажми «Сохранить».</div></div>`;
   }
   if (qa.type === 'income') {
-    return `<div class="qa-sec"><div class="qa-sec-h">Откуда доход</div><div class="qa-grid in">${S.dims.income.map(c => tile('qa-inc', c.id, c, qa.inc === c.id)).join('')}${addTile('income')}</div></div>`;
+    return `<div class="qa-sec"><div class="qa-sec-h">Откуда доход</div><div class="qa-grid in">${visItems('income', qa.inc).map(c => tile('qa-inc', c.id, c, qa.inc === c.id)).join('')}${addTile('income')}</div></div>`;
   }
-  const who = `<div class="qa-sec"><div class="qa-sec-h"><span class="n">1</span>На кого</div><div class="chips who">${S.dims.who.map(t => `<button class="tchip ${qa.who === t.id ? 'on' : ''}" data-act="qa-who" data-id="${esc(t.id)}" style="${qa.who === t.id ? 'border-color:' + validColor(t.color) + ';background:' + tint(t.color) : ''}">${esc(t.icon)} ${esc(t.name)}${t.hint ? ` <small>${esc(t.hint)}</small>` : ''}</button>`).join('')}<button class="tchip add" data-act="qa-add" data-d="who" aria-label="Добавить в «На кого»">＋</button></div></div>`;
-  const where = `<div class="qa-sec"><div class="qa-sec-h"><span class="n">2</span>Где <small>${qa.where ? '' : 'не выбрал — подставлю по «На что»'}</small></div><div class="wgrid">${S.dims.where.map(w => `<button class="wt ${qa.where === w.id ? 'on' : ''}" data-act="qa-where" data-id="${esc(w.id)}"><span class="wi" style="background:${tint(w.color)}">${esc(w.icon)}</span><span class="wn">${esc(w.name)}</span></button>`).join('')}${addTile('where', 'wt')}</div></div>`;
+  const who = `<div class="qa-sec"><div class="qa-sec-h"><span class="n">1</span>На кого</div><div class="chips who">${visItems('who', qa.who).map(t => `<button data-lp="who" class="tchip ${qa.who === t.id ? 'on' : ''}" data-act="qa-who" data-id="${esc(t.id)}" style="${qa.who === t.id ? 'border-color:' + validColor(t.color) + ';background:' + tint(t.color) : ''}">${esc(t.icon)} ${esc(t.name)}${t.hint ? ` <small>${esc(t.hint)}</small>` : ''}</button>`).join('')}<button class="tchip add" data-act="qa-add" data-d="who" aria-label="Добавить в «На кого»">＋</button></div></div>`;
+  const where = `<div class="qa-sec"><div class="qa-sec-h"><span class="n">2</span>Где <small>${qa.where ? '' : 'не выбрал — подставлю по «На что»'}</small></div><div class="wgrid">${visItems('where', qa.where).map(w => `<button data-lp="where" class="wt ${qa.where === w.id ? 'on' : ''}" data-act="qa-where" data-id="${esc(w.id)}"><span class="wi" style="background:${tint(w.color)}">${esc(w.icon)}</span><span class="wn">${esc(w.name)}</span></button>`).join('')}${addTile('where', 'wt')}</div></div>`;
   const wi = item('what', qa.what);
   let what;
   if (wi && wi.debt) {
     what = `<div class="qa-sec"><div class="qa-sec-h"><span class="n">3</span>На что</div><div class="qa-grid"><button class="tile wide" data-act="qa-back"><span>‹</span><span class="ti" style="background:${tint(wi.color)};width:34px;height:34px;font-size:20px">${esc(wi.icon)}</span><span>${esc(wi.name)} — какой долг?</span></button>${S.debts.map(d => tile('qa-debt', d.id, { name: d.name, icon: d.icon || '🏦', color: '#f97316' }, qa.debtId === d.id)).join('')}${addTile('debt')}</div></div>`;
   } else {
-    what = `<div class="qa-sec"><div class="qa-sec-h"><span class="n">3</span>На что <small>тап — и готово</small></div><div class="qa-grid dense">${S.dims.what.map(w => tile('qa-what', w.id, w, qa.what === w.id)).join('')}${addTile('what')}</div></div>`;
+    what = `<div class="qa-sec"><div class="qa-sec-h"><span class="n">3</span>На что <small>тап — и готово</small></div><div class="qa-grid dense">${visItems('what', qa.what).map(w => tile('qa-what', w.id, w, qa.what === w.id)).join('')}${addTile('what')}</div></div>`;
   }
   return who + where + what;
 }
@@ -1014,12 +1035,25 @@ function accSheet(id) {
 function listsSheet() {
   const d = ui.listTab, arr = S.dims[d];
   const tabs = ['who', 'where', 'what', 'income'].map(k => `<button class="${d === k ? 'on' : ''}" data-act="lists-tab" data-t="${k}">${DIMS[k].title}</button>`).join('');
-  const intro = { who: 'Первый уровень: на кого или на что-то «своё» ушли деньги. «Я» — всегда первый, «Командировка» — всегда последняя.', where: 'Второй уровень: в каком месте или канале заплатил.', what: 'Третий уровень: что купил. Тап по пункту в быстром вводе сразу сохраняет трату. «Где обычно» подставится само.', income: 'Источники дохода — для вкладки «Доход».' }[d];
+  const intro = { who: 'Первый уровень: на кого ушли деньги. «Я» — всегда первый, «Командировка» — всегда последняя.', where: 'Второй уровень: в каком месте или канале заплатил.', what: 'Третий уровень: что купил. Тап по пункту в быстром вводе сразу сохраняет трату.', income: 'Источники дохода — для вкладки «Доход».' }[d];
+  const row = t => `<div class="li btn-li ${t.hidden ? 'is-hidden' : ''}">
+      <button class="row sp" data-act="item-edit" data-d="${d}" data-id="${esc(t.id)}" style="gap:10px;min-height:48px;text-align:left">
+        <span class="ic" style="background:${tint(t.color)}">${esc(t.icon)}</span>
+        <span class="t"><b>${esc(t.name)}</b>${t.hint ? `<small>${esc(t.hint)}</small>` : ''}${t.hidden ? '<small class="hid-tag">🙈 скрыта</small>' : ''}</span></button>
+      ${t.first || t.last ? '<span class="mini" style="opacity:.35;display:grid;place-items:center">📌</span>' : `<span class="ord"><button class="mini sq" data-act="item-up" data-d="${d}" data-id="${esc(t.id)}" aria-label="Выше">↑</button><button class="mini sq" data-act="item-down" data-d="${d}" data-id="${esc(t.id)}" aria-label="Ниже">↓</button></span>`}
+      <button class="mini sq del" data-act="lp-open-del" data-d="${d}" data-id="${esc(t.id)}" aria-label="Удалить">🗑</button>
+      <label class="sw2" title="${t.hidden ? 'Показать в быстром вводе' : 'Скрыть из быстрого ввода'}"><input type="checkbox" data-change="item-vis" data-d="${d}" data-id="${esc(t.id)}" ${t.hidden ? '' : 'checked'} aria-label="Показывать в быстром вводе"><i></i></label>
+    </div>`;
+  const personal = d === 'who' && arr.some(t => t.id !== 'who_me' && !t.hidden);
   return {
-    title: 'Списки',
-    html: `<div class="tabs sm">${tabs}</div><div class="hint" style="margin-top:0">${intro}</div>
-      <div class="list">${arr.map(t => `<div class="li"><button class="row sp" data-act="item-edit" data-d="${d}" data-id="${esc(t.id)}" style="gap:12px;min-height:48px;text-align:left"><span class="ic" style="background:${tint(t.color)}">${esc(t.icon)}</span><span class="t"><b>${esc(t.name)}</b>${t.hint ? `<small>${esc(t.hint)}</small>` : ''}</span></button>${t.first || t.last ? '<span class="mini" style="opacity:.35;display:grid;place-items:center">📌</span>' : `<button class="mini" data-act="item-up" data-d="${d}" data-id="${esc(t.id)}">↑</button><button class="mini" data-act="item-down" data-d="${d}" data-id="${esc(t.id)}">↓</button>`}</div>`).join('')}</div>
-      <button class="btn primary block" style="margin-top:14px" data-act="item-new" data-d="${d}">＋ Добавить в «${DIMS[d].title}»</button>`,
+    title: 'Кнопки',
+    html: `<div class="tabs sm">${tabs}</div>
+      <div class="hint" style="margin-top:0">${intro} Переключатель — показывать кнопку в быстром вводе. Скрытая кнопка пропадает из ввода, но её история остаётся в отчётах. Нажми на название, чтобы переименовать.</div>
+      
+      <div class="list">${arr.map(row).join('')}</div>
+      <button class="btn primary block" style="margin-top:14px" data-act="item-new" data-d="${d}">＋ Добавить в «${DIMS[d].title}»</button>
+      ${d === 'who' ? `<button class="btn block" style="margin-top:10px" data-act="clean-slate" ${personal ? '' : 'disabled'}>🧹 Начать с чистого листа</button>
+      <div class="hint">Скроет все пункты «На кого», кроме «Я» — удобно для друга. Ничего не удаляется, вернуть можно переключателями выше.</div>` : ''}`,
   };
 }
 function itemSheet(d, init) {
@@ -1046,10 +1080,26 @@ function moveItem(d, id, dir) {
   if (i < 0 || j < 0 || j >= arr.length || arr[j].first || arr[j].last || arr[i].first || arr[i].last) return;
   [arr[i], arr[j]] = [arr[j], arr[i]]; save();
 }
-function deleteItem(d, id) {
-  const it = item(d, id); if (!it || it.locked) return false;
-  const f = F(d), n = S.tx.filter(x => x[f] === id).length, to = item(d, DIMS[d].fb);
-  if (!confirm(`Удалить «${it.name}»?${n ? ` ${n} операций перейдут в «${to ? to.name : 'без метки'}».` : ''}`)) return false;
+function deleteBlockReason(d, it) {
+  if (it.locked) {
+    if (d === 'who') return '«Я» удалить нельзя: должен остаться хотя бы один пункт «На кого».';
+    if (it.debt) return '«Платёж по долгу» связан с разделом «Долги» — удалить нельзя. Можно скрыть.';
+    if (d === 'income') return '«Прочий доход» — системный пункт: сюда попадают доходы без источника. Удалить нельзя, можно скрыть.';
+    return `«${it.name}» — системный пункт: сюда переносятся записи удалённых кнопок. Удалить нельзя, можно скрыть.`;
+  }
+  if (d === 'who' && S.dims.who.length <= 1) return 'Должен остаться хотя бы один пункт «На кого».';
+  return '';
+}
+function hideBlockReason(d, it) {
+  if (it.hidden) return '';
+  if (d === 'who' && S.dims.who.filter(x => !x.hidden).length <= 1) return 'Нельзя скрыть последний видимый пункт «На кого».';
+  return '';
+}
+const fbName = d => (item(d, DIMS[d].fb) || { name: 'Прочее' }).name;
+/* собственно удаление (без вопросов): операции уходят в системный пункт уровня */
+function removeItem(d, id) {
+  const it = item(d, id); if (!it || deleteBlockReason(d, it)) return 0;
+  const f = F(d), n = itemTxCount(d, id);
   S.tx.forEach(x => { if (x[f] === id) x[f] = DIMS[d].fb; });
   S.dims[d] = S.dims[d].filter(x => x.id !== id);
   S.rules.forEach(r => { if (d === 'where' && r.whereId === id) r.whereId = ''; if (d === 'what' && r.whatId === id) r.whatId = ''; if (d === 'income' && r.incId === id) r.incId = ''; });
@@ -1057,8 +1107,100 @@ function deleteItem(d, id) {
   S.dims.what.forEach(w => { if (w.defWhere === id) w.defWhere = ''; });
   delete S.budgets[d + ':' + id];
   if (ui.f[d] === id) ui.f[d] = ''; if (d === 'who' && ui.whoView === id) ui.whoView = '';
+  if (qa) { if (d === 'who' && qa.who === id) qa.who = firstVisibleWho(); if (d === 'where' && qa.where === id) qa.where = null; if (d === 'what' && qa.what === id) qa.what = null; if (d === 'income' && qa.inc === id) qa.inc = null; }
+  save(); return n + 1;
+}
+/* вернуть true, если скрыто/показано; иначе причина */
+function setHidden(d, id, hidden) {
+  const it = item(d, id); if (!it) return false;
+  if (hidden) { const why = hideBlockReason(d, it); if (why) { toast(why); return false; } it.hidden = true; }
+  else delete it.hidden;
+  if (qa && hidden) {
+    if (d === 'who' && qa.who === id) qa.who = firstVisibleWho();
+    if (d === 'where' && qa.where === id) qa.where = null;
+  }
   save(); return true;
 }
+
+/* ---------- меню кнопки: долгое нажатие в быстром вводе / 🗑 в настройках ---------- */
+let lp = null; // { dim, id, view: 'menu'|'rename'|'del' }
+function lpHtml() {
+  const d = lp.dim, it = item(d, lp.id);
+  if (!it) return '';
+  const n = itemTxCount(d, lp.id);
+  const head = `<div class="lp-head"><span class="ic" style="background:${tint(it.color)}">${esc(it.icon)}</span><span class="t"><b>${esc(it.name)}</b><small>«${DIMS[d].title}»${n ? ` · записей: ${n}` : ''}${it.hidden ? ' · скрыта' : ''}</small></span></div>`;
+  let body;
+  if (lp.view === 'rename') {
+    body = `<label class="f">Название</label><input class="input" id="lp-name" value="${esc(it.name)}" maxlength="40" autocomplete="off" enterkeyhint="done">
+      <label class="f">Пояснение (необязательно)</label><input class="input" id="lp-hint" value="${esc(it.hint || '')}" maxlength="40" autocomplete="off" enterkeyhint="done">
+      <label class="f">Эмодзи</label><div class="row" style="gap:10px;align-items:flex-start"><input class="input" id="lp-icon" value="${esc(it.icon)}" maxlength="8" style="width:64px;flex:0 0 64px;font-size:26px;text-align:center;padding:0">
+      <div class="emojis lp-emojis">${MINI_EMOJIS.map(e => `<button data-act="lp-emoji" data-e="${e}" class="${e === it.icon ? 'on' : ''}">${e}</button>`).join('')}</div></div>
+      <div class="row" style="margin-top:14px;gap:8px"><button class="btn sp" data-act="lp-back">Назад</button><button class="btn primary sp" data-act="lp-rename-save">Сохранить</button></div>`;
+  } else if (lp.view === 'del') {
+    const why = deleteBlockReason(d, it);
+    if (why) {
+      body = `<div class="lp-note">${esc(why)}</div>
+        ${it.hidden ? '' : '<button class="lp-act" data-act="lp-hide">🙈 Скрыть из быстрого ввода</button>'}
+        <button class="lp-act" data-act="lp-cancel">Отмена</button>`;
+    } else if (n > 0) {
+      body = `<div class="lp-note warn">Есть ${n} ${plural(n, 'запись', 'записи', 'записей')} с этой кнопкой — при удалении они уйдут в «${esc(fbName(d))}». Можно вместо этого скрыть кнопку: тогда история останется как есть.</div>
+        ${it.hidden ? '' : '<button class="lp-act" data-act="lp-hide">🙈 Скрыть вместо удаления</button>'}
+        <button class="lp-act danger" data-act="lp-del-confirm">Удалить и перенести ${n} в «${esc(fbName(d))}»</button>
+        <button class="lp-act" data-act="lp-cancel">Отмена</button>`;
+    } else {
+      body = `<div class="lp-note">Записей с этой кнопкой нет — её можно удалить без последствий.</div>
+        <button class="lp-act danger" data-act="lp-del-confirm">Удалить</button>
+        <button class="lp-act" data-act="lp-cancel">Отмена</button>`;
+    }
+  } else {
+    const hb = hideBlockReason(d, it);
+    body = `<button class="lp-act" data-act="lp-hide">${it.hidden ? '👁 Показать в быстром вводе' : '🙈 Скрыть из быстрого ввода'}<small>${it.hidden ? 'вернуть кнопку' : hb ? esc(hb) : 'история останется в отчётах'}</small></button>
+      <button class="lp-act" data-act="lp-rename">✏️ Переименовать<small>название, пояснение, эмодзи</small></button>
+      <button class="lp-act danger" data-act="lp-del">🗑 Удалить<small>${deleteBlockReason(d, it) ? 'нельзя — объясню почему' : n ? `есть ${n} ${plural(n, 'запись', 'записи', 'записей')}` : 'записей нет'}</small></button>
+      <button class="lp-act" data-act="lp-cancel">Отмена</button>`;
+  }
+  return `<div class="lp" id="lp"><div class="lp-back" data-act="lp-cancel"></div><div class="lp-panel"><div class="lp-grab"></div>${head}${body}</div></div>`;
+}
+function plural(n, a, b, c) { const m10 = n % 10, m100 = n % 100; return m10 === 1 && m100 !== 11 ? a : m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20) ? b : c; }
+function openLp(d, id, view = 'menu') {
+  if (!LP_DIMS.includes(d) || !item(d, id)) return;
+  lp = { dim: d, id, view };
+  const ae = document.activeElement; if (ae && ae.blur && ae !== document.body) ae.blur();
+  paintLp();
+}
+function paintLp() {
+  const old = $('#lp'); if (old) old.remove();
+  if (lp) document.body.insertAdjacentHTML('beforeend', lpHtml());
+}
+function closeLp() { const e = $('#lp'); if (e) e.remove(); lp = null; }
+function refreshAfterLp() {
+  if (qa) updateQA();
+  if (sheetStack.length) refreshSheet();
+  render();
+}
+
+/* ---- долгое нажатие ---- */
+let lpPress = null, lpSuppress = false;
+const LP_MS = 500, LP_MOVE = 10;
+function lpTarget(e) { return e.target && e.target.closest ? e.target.closest('[data-lp]') : null; }
+document.addEventListener('pointerdown', e => {
+  lpSuppress = false;
+  if (e.button && e.button !== 0) return;
+  const el = lpTarget(e); if (!el || lp) return;
+  lpPress = { el, x: e.clientX, y: e.clientY, t: setTimeout(() => { if (lpPress) { const t = lpPress; lpPress = null; lpSuppress = true; if (navigator.vibrate) navigator.vibrate(25); openLp(t.el.dataset.lp, t.el.dataset.id); } }, LP_MS) };
+}, true);
+document.addEventListener('pointermove', e => {
+  if (lpPress && Math.hypot(e.clientX - lpPress.x, e.clientY - lpPress.y) > LP_MOVE) { clearTimeout(lpPress.t); lpPress = null; }
+}, true);
+const lpEnd = () => { if (lpPress) { clearTimeout(lpPress.t); lpPress = null; } };
+document.addEventListener('pointerup', lpEnd, true);
+document.addEventListener('pointercancel', lpEnd, true);
+
+document.addEventListener('contextmenu', e => {
+  const el = lpTarget(e); if (!el) return;
+  e.preventDefault(); lpEnd();
+  if (!lp) { lpSuppress = true; openLp(el.dataset.lp, el.dataset.id); }
+});
 
 function budgetsSheet() {
   return {
@@ -1363,6 +1505,41 @@ function act(a, el) {
     case 'qa-to': qa.to = id; if (qa.acc === id) qa.acc = (S.accounts.find(x => x.id !== id) || {}).id; updateQA(); break;
     case 'qa-ok': qaSave(); break;
     case 'qa-del': if (confirm('Удалить операцию?')) { const x = S.tx.find(t => t.id === qa.id); S.tx = S.tx.filter(t => t.id !== qa.id); save(); closeQA(); if (sheetStack.length) refreshSheet(); render(); toast('Удалено', { label: 'Вернуть', fn: () => { if (x) { S.tx.push(x); save(); render(); } } }); } break;
+    /* меню кнопки */
+    case 'lp-cancel': closeLp(); break;
+    case 'lp-back': lp.view = 'menu'; paintLp(); break;
+    case 'lp-hide': {
+      if (!lp) break; const d = lp.dim, it = item(d, lp.id); if (!it) { closeLp(); break; }
+      const hide = !it.hidden;
+      if (setHidden(d, lp.id, hide)) { closeLp(); refreshAfterLp(); toast(hide ? `Скрыто: ${it.icon} ${it.name}` : `Вернул: ${it.icon} ${it.name}`, hide ? { label: 'Вернуть', fn: () => { setHidden(d, it.id, false); refreshAfterLp(); } } : null); }
+      break;
+    }
+    case 'lp-rename': lp.view = 'rename'; paintLp(); { const n = $('#lp-name'); if (n) n.focus(); } break;
+    case 'lp-emoji': { $('#lp-icon').value = el.dataset.e; document.querySelectorAll('.lp-emojis button').forEach(b => b.classList.toggle('on', b === el)); break; }
+    case 'lp-rename-save': {
+      if (!lp) break; const it = item(lp.dim, lp.id), name = val('#lp-name').trim();
+      if (!name) { toast('Введи название'); break; }
+      it.name = name; it.hint = val('#lp-hint').trim(); it.icon = val('#lp-icon').trim() || it.icon;
+      save(); closeLp(); refreshAfterLp(); toast('Сохранено'); break;
+    }
+    case 'lp-del': lp.view = 'del'; paintLp(); break;
+    case 'lp-open-del': openLp(d, id, 'del'); break;
+    case 'lp-del-confirm': {
+      if (!lp) break; const d = lp.dim, it = item(d, lp.id); if (!it) { closeLp(); break; }
+      const nm = `${it.icon} ${it.name}`, n = itemTxCount(d, lp.id);
+      if (removeItem(d, lp.id)) { closeLp(); refreshAfterLp(); toast(`Удалено: ${nm}${n ? ` · ${n} → «${fbName(d)}»` : ''}`); }
+      break;
+    }
+    case 'clean-slate': {
+      const list = S.dims.who.filter(t => t.id !== 'who_me' && !t.hidden);
+      if (!list.length) break;
+      if (!confirm(`Скрыть все пункты «На кого», кроме «Я» (${list.length})? Ничего не удаляется — вернуть можно переключателями в «Кнопки».`)) break;
+      const ids = list.map(t => t.id); ids.forEach(i => { item('who', i).hidden = true; });
+      const me = item('who', 'who_me'); if (me) delete me.hidden;
+      save(); refreshSheet(); render();
+      toast(`Скрыто пунктов: ${ids.length}`, { label: 'Вернуть', fn: () => { ids.forEach(i => { const t = item('who', i); if (t) delete t.hidden; }); save(); if (sheetStack.length) refreshSheet(); render(); } });
+      break;
+    }
     /* sheets */
     case 'sheet-close': closeSheet(); break;
     case 'sheet-pop': popSheet(); break;
@@ -1382,7 +1559,7 @@ function act(a, el) {
       else insertItem(S.dims, dm, mkItem(dm + '_' + uid(), te.name, te.icon, te.color, Object.assign({ hint: te.hint }, extra)));
       save(); popSheet(); break;
     }
-    case 'te-del': { const te = teCurrent(); if (te && te.id && deleteItem(te.dim, te.id)) popSheet(); break; }
+    case 'te-del': { const te = teCurrent(); if (te && te.id) openLp(te.dim, te.id, 'del'); break; }
     case 'amt-mode': S.settings.amountInput = el.dataset.v === 'pad' ? 'pad' : 'phone'; save(); render(); break;
     case 'm-accs': openSheet(accsSheet); break;
     case 'acc-open': openSheet(accSheet(id)); break;
@@ -1453,6 +1630,7 @@ function act(a, el) {
   }
 }
 document.addEventListener('click', e => {
+  if (lpSuppress) { lpSuppress = false; e.preventDefault(); e.stopPropagation(); return; }
   const el = e.target.closest('[data-act]'); if (!el || el.disabled) return;
   if (el.tagName === 'A') e.preventDefault();
   act(el.dataset.act, el, e);
@@ -1469,6 +1647,11 @@ document.addEventListener('change', e => {
     case 'qa-acc': qa.acc = v || null; updateQA(); break;
     case 'te-color': { const te = teCurrent(); te.color = v; document.querySelectorAll('.sheet-body .sw').forEach(b => b.classList.remove('on')); break; }
     case 'acc-toggle': S.settings.showAccounts = el.checked; save(); render(); break;
+    case 'item-vis': {
+      const dd = el.dataset.d, iid = el.dataset.id;
+      if (!setHidden(dd, iid, !el.checked)) { el.checked = true; break; }
+      refreshSheet(); render(); break;
+    }
     case 'imp-file': { const f = el.files[0]; if (!f) break; f.arrayBuffer().then(buf => { const d = decodeBuf(buf); impSetup(d.text, d.enc, f.name); refreshSheet(); }); break; }
     case 'imp-header': imp.header = el.checked; refreshSheet(); break;
     case 'imp-map': imp.map[el.dataset.k] = +v; refreshSheet(); break;
@@ -1487,6 +1670,11 @@ document.addEventListener('change', e => { if (e.target.id === 'restore-file' &&
 document.addEventListener('input', e => { if (e.target.id === 'qa-note' && qa) qa.note = e.target.value; });
 document.addEventListener('keydown', e => {
   if (!qa) { if (e.key === 'Escape' && sheetStack.length) closeSheet(); return; }
+  if (lp) {
+    if (e.key === 'Escape') { if (lp.view === 'menu') closeLp(); else { lp.view = 'menu'; paintLp(); } }
+    else if (e.key === 'Enter' && lp.view === 'rename' && e.target.tagName === 'INPUT') { e.preventDefault(); act('lp-rename-save', e.target); }
+    return;
+  }
   if (mini) { if (e.key === 'Escape') { closeMini(); } else if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); miniCommit(); } return; }
   if (e.key === 'Escape') { closeQA(); return; }
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') { if (e.key === 'Enter' && (e.target.id === 'qa-note' || e.target.id === 'qa-amt')) { e.preventDefault(); e.target.blur(); } return; }
