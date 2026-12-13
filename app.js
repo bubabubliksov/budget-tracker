@@ -16,6 +16,8 @@ const nf0 = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 });
 const nf2 = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const nf = { format: n => { n = round2(n); return Number.isInteger(n) ? nf0.format(n) : nf2.format(n); } };
 const money = n => nf.format(n) + '\u00a0₽';
+/* «Пт, 11 декабря» — заглавная только первая буква */
+const dayLabel = d => { const t = d.toLocaleDateString('ru-RU', { weekday: 'short', day: 'numeric', month: 'long' }); return t.charAt(0).toUpperCase() + t.slice(1); };
 const kfmt = n => n >= 1e6 ? (n / 1e6).toFixed(1).replace('.', ',') + 'м' : n >= 1000 ? Math.round(n / 1000) + 'к' : String(Math.round(n));
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const validColor = c => /^#[0-9a-f]{6}$/i.test(c || '') ? c : '#94a3b8';
@@ -533,7 +535,7 @@ function renderHome() {
       if (i) html += '</div>';
       curDay = x.date;
       const d = pdate(x.date);
-      const nm = x.date === todayS ? 'Сегодня' : x.date === yest ? 'Вчера' : d.toLocaleDateString('ru-RU', { weekday: 'short', day: 'numeric', month: 'long' });
+      const nm = x.date === todayS ? 'Сегодня' : x.date === yest ? 'Вчера' : dayLabel(d);
       const dt = dayTotals[x.date] || 0;
       html += `<div class="day"><span>${esc(nm)}</span><span>${dt ? (dt > 0 ? '+' : '−') + money(Math.abs(dt)) : ''}</span></div><div class="txs">`;
     }
@@ -657,7 +659,7 @@ function renderWhoDetail(ri, arrows) {
     if (x.date !== curDay) {
       if (i) html += '</div>';
       curDay = x.date;
-      const nm = x.date === todayS ? 'Сегодня' : x.date === yest ? 'Вчера' : pdate(x.date).toLocaleDateString('ru-RU', { weekday: 'short', day: 'numeric', month: 'long' });
+      const nm = x.date === todayS ? 'Сегодня' : x.date === yest ? 'Вчера' : dayLabel(pdate(x.date));
       html += `<div class="day"><span>${esc(nm)}</span></div><div class="txs">`;
     }
     html += txRow(x);
@@ -691,7 +693,7 @@ function renderMore() {
   return hero('Ещё') + `<div class="pad"><div class="list">
     <div class="li" style="flex-direction:column;align-items:stretch;gap:8px;min-height:auto;padding:12px 14px">
       <span class="t"><b>Ввод суммы</b><small>клавиатура телефона открывается сразу на сумме, списки остаются на экране</small></span>
-      <div class="tabs" style="margin:0">
+      <div class="tabs amt-mode" style="margin:0">
         <button class="${usePhoneKb() ? 'on' : ''}" data-act="amt-mode" data-v="phone">Клавиатура телефона</button>
         <button class="${usePhoneKb() ? '' : 'on'}" data-act="amt-mode" data-v="pad">Своя цифровая</button>
       </div>
@@ -714,7 +716,7 @@ function renderMore() {
     ${it('m-demo', '🧪', 'Демо-данные', 'заменит все данные примером')}
     ${it('m-wipe', '🗑️', 'Стереть все данные', 'вернуть начальные списки')}
   </div></div>
-  <div class="hint" style="margin:14px 22px">Данные хранятся только на этом устройстве (localStorage). Скрыть или удалить кнопку: зажми её в быстром вводе или открой «Ещё» → «Кнопки».<br>Делай резервную копию — например, раз в неделю.<br>Бюджет v3.1.0 · ${S.tx.length} операций${S.migratedFrom ? `<br>Данные перенесены из v${S.migratedFrom}. Копия до переноса лежит на этом устройстве (ключ ${BK_KEY}).` : ''}</div>
+  <div class="hint" style="margin:14px 22px">Данные хранятся только на этом устройстве (localStorage). Скрыть или удалить кнопку: зажми её в быстром вводе или открой «Ещё» → «Кнопки».<br>Делай резервную копию — например, раз в неделю.<br>Бюджет v3.1.1 · ${S.tx.length} операций${S.migratedFrom ? `<br>Данные перенесены из v${S.migratedFrom}. Копия до переноса лежит на этом устройстве (ключ ${BK_KEY}).` : ''}</div>
   <input type="file" id="restore-file" accept=".json,application/json" hidden>`;
 }
 
@@ -774,7 +776,12 @@ function onAmtInput(e) {
   try { el.setSelectionRange(pos, pos); } catch (err) {}
   syncAmtWidth(el);
   el.classList.toggle('ph', !qa.amount);
-  const btn = $('#qa-save'); if (btn) btn.disabled = !(parseFloat(qa.amount) > 0);
+  syncSaveBtn();
+}
+function syncSaveBtn() {
+  const btn = $('#qa-save'); if (!btn || !qa) return;
+  btn.disabled = !(parseFloat(qa.amount) > 0);
+  btn.textContent = btn.disabled ? 'Введите сумму' : 'Сохранить';
 }
 function paintAmount() {
   const am = $('#qa-amt'); if (!am || !qa) return;
@@ -787,7 +794,7 @@ function paintAmount() {
       am.value = formatAmtDisplay(qa.amount);
       syncAmtWidth(am);
     }
-    const btn = $('#qa-save'); if (btn) btn.disabled = !(parseFloat(qa.amount) > 0);
+    syncSaveBtn();
   } else {
     am.innerHTML = (qa.amount ? formatAmtDisplay(qa.amount) : '0') + '<span>₽</span>';
   }
@@ -824,7 +831,7 @@ function openQA(o = {}) {
     ? `<div class="qa-amt-wrap"><div class="qa-amt-inner"><input class="qa-amt" id="qa-amt" type="text" inputmode="decimal" enterkeyhint="done" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="0" aria-label="Сумма"><span class="qa-rub">₽</span></div></div>`
     : `<div class="qa-amt" id="qa-amt"></div>`;
   const foot = phone
-    ? `<div class="qa-bar"><button class="btn primary block" data-act="qa-ok" id="qa-save" disabled>Сохранить</button></div>`
+    ? `<div class="qa-bar"><button class="btn primary block" data-act="qa-ok" id="qa-save" disabled>Введите сумму</button></div>`
     : `<div class="keypad">${['1','2','3'].map(k => `<button data-act="key" data-k="${k}">${k}</button>`).join('')}<button class="k-del" data-act="key" data-k="del" aria-label="Стереть">⌫</button>
       ${['4','5','6'].map(k => `<button data-act="key" data-k="${k}">${k}</button>`).join('')}<button class="k-ok" data-act="qa-ok" aria-label="Сохранить">✓</button>
       ${['7','8','9'].map(k => `<button data-act="key" data-k="${k}">${k}</button>`).join('')}
@@ -1697,3 +1704,16 @@ if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 })();
 
+/* «+» прячется при прокрутке вниз (не закрывает суммы), возвращается при прокрутке вверх и внизу страницы */
+(() => {
+  let lastY = window.scrollY, userT = 0;
+  const mark = () => { userT = Date.now(); };
+  ['touchstart', 'touchmove', 'wheel'].forEach(ev => window.addEventListener(ev, mark, { passive: true }));
+  window.addEventListener('scroll', () => {
+    const y = window.scrollY, dy = y - lastY;
+    const atEnd = window.innerHeight + y >= document.documentElement.scrollHeight - 40;
+    if (y < 120 || atEnd || dy < -6) document.body.classList.remove('fab-hide');
+    else if (dy > 6 && Date.now() - userT < 1000) document.body.classList.add('fab-hide'); // только от жеста пальцем, не от перерисовки
+    if (Math.abs(dy) > 6 || y < 120) lastY = y;
+  }, { passive: true });
+})();
