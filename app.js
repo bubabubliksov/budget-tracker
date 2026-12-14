@@ -42,6 +42,7 @@ const DIMS = {
 };
 const DIM_ORDER = ['who', 'where', 'what'];
 const BK_KEY = 'budget-tracker-backup-pre-v3';
+const BK_INT = 'budget-tracker-backup-pre-v3.3';
 const mkItem = (id, name, icon, color, o) => Object.assign({ id, name, hint: '', icon, color }, o || {});
 
 /* ---------- storage ---------- */
@@ -93,6 +94,7 @@ function seedDims() {
     income: [
       mkItem('inc_salary', 'Зарплата ВТБ', '💼', '#22c55e', { acc: 'vtb' }),
       mkItem('inc_other', 'Прочий доход', '💰', '#eab308', { locked: true }),
+      mkItem('inc_interest', 'Проценты', '📈', '#34d399', { acc: 'yandex' }),
     ],
   };
 }
@@ -174,7 +176,21 @@ function normalizeV3(d) {
   delete d.cats; delete d.tags;
   d.version = 3;
   normalizeHidden(d);
+  seedInterest(d);
   return patchFcMoto(d);
+}
+/* v3.3: источник дохода «Проценты» для сверки остатка. Идемпотентно, ничего не удаляет и не переносит. */
+function seedInterest(d) {
+  if (!d || !d.dims || !Array.isArray(d.dims.income)) return d;
+  const inc = d.dims.income;
+  if (d.interestAlias && !inc.some(x => x && x.id === d.interestAlias)) delete d.interestAlias;
+  if (inc.some(x => x && x.id === 'inc_interest')) return d;
+  const same = inc.find(x => x && stripEmoji(x.name).toLowerCase() === 'проценты');
+  if (same) { same.id = same.id || 'inc_interest'; d.interestAlias = same.id; return d; }
+  const it = mkItem('inc_interest', 'Проценты', '📈', '#34d399', { acc: 'yandex' });
+  const oi = inc.findIndex(x => x && x.id === 'inc_other');
+  if (oi >= 0) inc.splice(oi, 0, it); else inc.push(it);
+  return d;
 }
 /* v3.1: флаг hidden у пунктов списков. Только нормализация, операции не трогаем. */
 function normalizeHidden(d) {
@@ -283,6 +299,7 @@ function fromLegacy(d) {
   Object.entries(d.budgets || {}).forEach(([k, v]) => { const c = oc(k), key = c && bmap[keyOf(c)]; if (key && Number(v) > 0) out.budgets[key] = Number(v); });
   out.migratedFrom = Number(d.version) || 1;
   normalizeHidden(out);
+  seedInterest(out);
   return patchFcMoto(out);
 }
 function load() {
@@ -295,6 +312,8 @@ function load() {
       if (old) {
         try { if (!localStorage.getItem(BK_KEY)) localStorage.setItem(BK_KEY, raw); } catch (e) { console.warn('backup failed', e); }
       }
+      const needInt = !old && d.dims && Array.isArray(d.dims.income) && !d.dims.income.some(x => x && (x.id === 'inc_interest' || stripEmoji(x.name).toLowerCase() === 'проценты'));
+      if (needInt) { try { if (!localStorage.getItem(BK_INT)) localStorage.setItem(BK_INT, raw); } catch (e) { console.warn('backup failed', e); } }
       const s = migrate(d);
       try { const next = JSON.stringify(s); if (old || next !== raw) localStorage.setItem(KEY, next); } catch (e) { console.warn(e); }
       return s;
@@ -540,7 +559,7 @@ function renderHome() {
     ${total ? `<div class="hint ctr">Разрез: <b>${DIMS[dd].title}</b>${nextD ? ` · тап по сектору → «${DIMS[nextD].title}»` : ''}</div>${debtNote}<div class="legend">${legend}</div>` : (S.tx.length ? `<div class="empty-hero"><span class="ei">📭</span><b>Нет трат за этот период</b><small>Смени период или фильтры выше</small></div>` : `<div class="empty-hero"><span class="ei">✨</span><b>Пока ни одной траты</b><small>Нажми зелёный «+» внизу — сумма, «на&nbsp;что» — и&nbsp;готово</small></div>`)}
   </section>`;
 
-  const accs = S.settings.showAccounts ? `<div class="accs">${S.accounts.map(a => { const b = accBalance(a.id); return `<div><small>${esc(a.icon)} ${esc(a.name)}</small><b class="${b < 0 ? 'neg' : ''}">${mny(b)}</b></div>`; }).join('')}</div>` : '';
+  const accs = S.settings.showAccounts ? `<div class="accs">${S.accounts.map(a => { const b = accBalance(a.id); return `<button type="button" data-act="rec-open" data-id="${esc(a.id)}" title="Сверить остаток"><small>${esc(a.icon)} ${esc(a.name)}</small><b class="${b < 0 ? 'neg' : ''}">${mny(b)}</b></button>`; }).join('')}</div>` : '';
 
   const shown = list.slice(0, ui.limit);
   let html = '', curDay = '';
@@ -739,7 +758,7 @@ function renderMore() {
     ${it('m-demo', '🧪', 'Демо-данные', 'заменит все данные примером')}
     ${it('m-wipe', '🗑️', 'Стереть все данные', 'вернуть начальные списки')}
   </div></div>
-  <div class="hint" style="margin:14px 22px">Данные хранятся только на этом устройстве (localStorage). Скрыть или удалить кнопку: зажми её в быстром вводе или открой «Ещё» → «Кнопки».<br>Делай резервную копию — например, раз в неделю.<br>Бюджет v3.2.0 · ${S.tx.length} операций${S.migratedFrom ? `<br>Данные перенесены из v${S.migratedFrom}. Копия до переноса лежит на этом устройстве (ключ ${BK_KEY}).` : ''}</div>
+  <div class="hint" style="margin:14px 22px">Данные хранятся только на этом устройстве (localStorage). Скрыть или удалить кнопку: зажми её в быстром вводе или открой «Ещё» → «Кнопки».<br>Делай резервную копию — например, раз в неделю.<br>Бюджет v3.3.0 · ${S.tx.length} операций${S.migratedFrom ? `<br>Данные перенесены из v${S.migratedFrom}. Копия до переноса лежит на этом устройстве (ключ ${BK_KEY}).` : ''}</div>
   <input type="file" id="restore-file" accept=".json,application/json" hidden>`;
 }
 
@@ -1036,13 +1055,77 @@ function qaFail(msg) {
   if (navigator.vibrate) navigator.vibrate(60);
   toast(msg);
 }
+/* ---------- v3.3: сверка остатка ---------- */
+let rec = null;
+/* счета выключены — все операции на «Общем», сверяем общий остаток трекера */
+const recPooled = () => !S.settings.showAccounts;
+const recTrackerBal = id => recPooled() ? round2(S.accounts.reduce((t, a) => t + accBalance(a.id), 0)) : accBalance(id);
+const recTxAcc = id => recPooled() ? 'main' : id;
+const recIsYandex = id => id === 'yandex' || recPooled();
+const recInterestId = () => S.interestAlias && item('income', S.interestAlias) ? S.interestAlias : (item('income', 'inc_interest') ? 'inc_interest' : 'inc_other');
+function recEnsureInterest() {
+  if (item('income', recInterestId()) && recInterestId() !== 'inc_other') return recInterestId();
+  seedInterest(S);
+  if (item('income', 'inc_interest') || (S.interestAlias && item('income', S.interestAlias))) return recInterestId();
+  S.dims.income.push(mkItem('inc_interest', 'Проценты', '📈', '#34d399', { acc: 'yandex' }));
+  return 'inc_interest';
+}
+const dmy = s => String(s || '').split('-').reverse().join('.');
+function recDiff() {
+  if (!rec) return NaN;
+  const v = parseAmount(rec.val);
+  return isFinite(v) ? round2(v - rec.bal) : NaN;
+}
+function recPreviewHtml() {
+  const d = recDiff(), a = account(rec.accId);
+  if (!isFinite(d)) return `<div class="rec-prev muted">Введи сумму, которая реально на счёте</div>`;
+  if (Math.abs(d) < 0.005) return `<div class="rec-prev ok">✅ Всё сходится</div>`;
+  if (d > 0) return `<div class="rec-prev pos"><span>Разница</span><b>+${mny(d)}</b><small>${recIsYandex(rec.accId) ? 'Запишем как доход «Проценты»' : 'Запишем как доход «Прочий доход»'} с заметкой «Сверка остатка»</small></div>`;
+  return `<div class="rec-prev neg"><span>Разница</span><b>−${mny(-d)}</b><small>⚠️ В трекере больше, чем на счёте «${esc(a.name)}». Скорее всего, есть незаписанная трата.</small></div>`;
+}
+function recButtonsHtml() {
+  const d = recDiff();
+  if (!isFinite(d)) return `<button class="btn primary block" disabled>Записать</button>`;
+  if (Math.abs(d) < 0.005) return `<button class="btn primary block" data-act="rec-zero">Готово — всё сходится</button>`;
+  if (d > 0) return `<button class="btn primary block" data-act="rec-save"><span>Записать +${mny(d)}</span></button>`;
+  if (rec.confirmNeg) return `<button class="btn danger block" data-act="rec-exp"><span>Записать трату ${mny(-d)}<br><small>«Прочее» на «Я»</small></span></button>
+    <button class="btn block" style="margin-top:10px" data-act="rec-cancel-neg">Отмена</button>`;
+  return `<button class="btn block rec-warn" data-act="rec-neg">Записать как трату…</button>`;
+}
+function recSheet(id) {
+  rec = { accId: id, bal: recTrackerBal(id), val: '', date: iso(new Date()), confirmNeg: false };
+  const fn = () => {
+    const a = account(rec.accId);
+    return {
+      title: 'Сверить остаток',
+      html: `<div class="rec-acc">${esc(a.icon)} <b>${esc(a.name)}</b>${a.lastReconcile ? `<small>Последняя сверка: ${dmy(a.lastReconcile)}</small>` : ''}</div>
+      <div class="rec-cur"><span>Сейчас в трекере</span><b>${rec.bal < 0 ? '−' : ''}${mny(Math.abs(rec.bal))}</b></div>
+      ${recPooled() ? '<div class="hint rec-hint">Счета выключены — сверяем общий остаток трекера (все операции на «Общем» счёте).</div>' : ''}
+      <label class="f" for="rec-val">Реально на счёте, ₽</label>
+      <input class="input rec-inp" id="rec-val" type="text" inputmode="decimal" enterkeyhint="done" autocomplete="off" placeholder="0" value="${esc(rec.val)}">
+      <div id="rec-prev">${recPreviewHtml()}</div>
+      <label class="f" for="rec-date">Дата</label>
+      <input class="input" id="rec-date" type="date" value="${esc(rec.date)}">
+      <div id="rec-btns" style="margin-top:16px">${recButtonsHtml()}</div>`,
+      mount: b => { const i = b.querySelector('#rec-val'); if (i && !rec.val) setTimeout(() => { try { i.focus({ preventScroll: true }); } catch (e) {} }, 250); },
+    };
+  };
+  fn.recId = id; return fn;
+}
+function recUpdate() {
+  const p = $('#rec-prev'), b = $('#rec-btns');
+  if (p) p.innerHTML = recPreviewHtml();
+  if (b) b.innerHTML = recButtonsHtml();
+}
+function recMark() { const a = S.accounts.find(x => x.id === rec.accId); if (a) a.lastReconcile = rec.date; }
+
 /* ---------- accounts ---------- */
 function accsSheet() {
   return {
     title: 'Счета',
     html: `<div class="list"><label class="li switch" style="cursor:pointer"><span class="t"><b>Показывать счета и переводы</b><small>Выключено — все операции на одном счёте «Общий»</small></span><input type="checkbox" id="acc-toggle" data-change="acc-toggle" ${S.settings.showAccounts ? 'checked' : ''}></label></div>
-      <div class="hint">Идея: зарплата → «ВТБ» → алименты с ВТБ → перевод на «Яндекс» (накопительный, ежедневный %). Перевод — это не расход. Проценты от Яндекса записывай как «Прочий доход» на счёт Яндекс.</div>
-      <div class="list" style="margin-top:8px">${S.accounts.map(a => `<button class="li" data-act="acc-open" data-id="${a.id}"><span class="ic">${esc(a.icon)}</span><span class="t"><b>${esc(a.name)}</b><small>${esc(a.note || '')}</small></span><b class="${accBalance(a.id) < 0 ? 'neg' : ''}">${mny(accBalance(a.id))}</b></button>`).join('')}</div>
+      <div class="hint">Идея: зарплата → «ВТБ» → алименты с ВТБ → перевод на «Яндекс» (накопительный, ежедневный %). Перевод — это не расход. Проценты от Яндекса можно записать сверкой: открой счёт и нажми «Сверить остаток».</div>
+      <div class="list" style="margin-top:8px">${S.accounts.map(a => `<button class="li" data-act="acc-open" data-id="${a.id}"><span class="ic">${esc(a.icon)}</span><span class="t"><b>${esc(a.name)}</b><small>${esc(a.note || '')}</small>${a.lastReconcile ? `<small>Последняя сверка: ${esc(a.lastReconcile.split('-').reverse().join('.'))}</small>` : ''}</span><b class="${accBalance(a.id) < 0 ? 'neg' : ''}">${mny(accBalance(a.id))}</b></button>`).join('')}</div>
       <button class="btn block" style="margin-top:12px" data-act="acc-new">+ Новый счёт</button>`,
   };
 }
@@ -1055,6 +1138,8 @@ function accSheet(id) {
       <label class="f">Начальный остаток, ₽</label><input class="input" id="ac-init" inputmode="decimal" value="${a.initial || ''}" placeholder="0">
       <label class="f">Заметка</label><input class="input" id="ac-note" value="${esc(a.note || '')}" maxlength="60">
       <button class="btn primary block" style="margin-top:18px" data-act="ac-save">Сохранить</button>
+      ${id ? `<button class="btn block rec-btn" style="margin-top:10px" data-act="rec-open" data-id="${esc(id)}">⚖️ Сверить остаток</button>
+      <div class="hint ctr">${a.lastReconcile ? 'Последняя сверка: ' + esc(a.lastReconcile.split('-').reverse().join('.')) : 'Сверки ещё не было'}</div>` : ''}
       ${id && id !== 'main' ? '<button class="btn danger block" style="margin-top:10px" data-act="ac-del">Удалить счёт</button>' : ''}`,
   });
   fn.accId = id; return fn;
@@ -1674,6 +1759,22 @@ function act(a, el) {
     case 'amt-mode': S.settings.amountInput = el.dataset.v === 'pad' ? 'pad' : 'phone'; save(); render(); break;
     case 'm-accs': openSheet(accsSheet); break;
     case 'acc-open': openSheet(accSheet(id)); break;
+    case 'rec-open': openSheet(recSheet(id)); break;
+    case 'rec-neg': rec.confirmNeg = true; recUpdate(); break;
+    case 'rec-cancel-neg': rec.confirmNeg = false; recUpdate(); break;
+    case 'rec-zero': recMark(); save(); popSheet(); toast('Всё сходится'); break;
+    case 'rec-save': {
+      const d = recDiff(); if (!(d > 0)) break;
+      const incId = recIsYandex(rec.accId) ? recEnsureInterest() : 'inc_other';
+      S.tx.push({ id: uid(), ts: Date.now(), type: 'income', date: rec.date, amount: d, incId, acc: recTxAcc(rec.accId), note: 'Сверка остатка', reconcile: true });
+      recMark(); save(); popSheet(); toast(`Записано: +${money(d)}`); break;
+    }
+    case 'rec-exp': {
+      const d = recDiff(); if (!(d < 0) || !rec.confirmNeg) break;
+      const me = (item('who', 'who_me') || S.dims.who[0] || {}).id;
+      S.tx.push({ id: uid(), ts: Date.now(), type: 'expense', date: rec.date, amount: round2(-d), whoId: me, whereId: 'where_other', whatId: 'what_other', acc: recTxAcc(rec.accId), note: 'Сверка остатка', reconcile: true });
+      recMark(); save(); popSheet(); toast(`Записана трата: ${money(-d)}`); break;
+    }
     case 'acc-new': openSheet(accSheet(null)); break;
     case 'ac-save': {
       const f = sheetStack[sheetStack.length - 1], name = val('#ac-name').trim();
@@ -1788,6 +1889,8 @@ document.addEventListener('change', e => {
 });
 document.addEventListener('change', e => { if (e.target.id === 'restore-file' && e.target.files[0]) { restoreFromFile(e.target.files[0]); e.target.value = ''; } });
 document.addEventListener('input', e => { if (e.target.id === 'qa-note' && qa) qa.note = e.target.value; });
+document.addEventListener('input', e => { if (e.target.id === 'rec-val' && rec) { rec.val = e.target.value; rec.confirmNeg = false; recUpdate(); } });
+document.addEventListener('change', e => { if (e.target.id === 'rec-date' && rec && e.target.value) rec.date = e.target.value; });
 document.addEventListener('keydown', e => {
   if (!qa) { if (e.key === 'Escape' && sheetStack.length) closeSheet(); return; }
   if (lp) {
