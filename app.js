@@ -16,6 +16,8 @@ const nf0 = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 });
 const nf2 = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const nf = { format: n => { n = round2(n); return Number.isInteger(n) ? nf0.format(n) : nf2.format(n); } };
 const money = n => nf.format(n) + '\u00a0₽';
+/* сумма для HTML: копейки мельче и приглушённее, чтобы «30 194,83 ₽» не выглядело громоздко */
+const mny = n => { const t = nf.format(n), i = t.indexOf(','); return (i < 0 ? esc(t) : esc(t.slice(0, i)) + `<span class="kop">${esc(t.slice(i))}</span>`) + '\u00a0₽'; };
 /* «Пт, 11 декабря» — заглавная только первая буква */
 const dayLabel = d => { const t = d.toLocaleDateString('ru-RU', { weekday: 'short', day: 'numeric', month: 'long' }); return t.charAt(0).toUpperCase() + t.slice(1); };
 const kfmt = n => n >= 1e6 ? (n / 1e6).toFixed(1).replace('.', ',') + 'м' : n >= 1000 ? Math.round(n / 1000) + 'к' : String(Math.round(n));
@@ -310,6 +312,19 @@ function save() {
 const F = d => DIMS[d].field;
 const item = (d, id) => id ? S.dims[d].find(x => x.id === id) : undefined;
 const UNK = { name: 'Без метки', icon: '❔', color: '#64748b', hint: '' };
+/* v3.2: если название начинается или заканчивается эмодзи («Долг🪙», «🪙Наличка🪙»), показываем его один раз — как иконку */
+const EMO_ONE = '(?:\\p{Extended_Pictographic}(?:\\uFE0F|\\u200D\\p{Extended_Pictographic}|\\p{Emoji_Modifier})*|[#*0-9]\\uFE0F\\u20E3)';
+const RE_LEAD = new RegExp('^' + EMO_ONE, 'u'), RE_TRAIL = new RegExp(EMO_ONE + '$', 'u');
+function nameParts(n) {
+  const raw = String((n && n.name) || '').trim();
+  let s = raw, lead = '', trail = '';
+  const m1 = s.match(RE_LEAD); if (m1) { lead = m1[0]; s = s.slice(lead.length).trim(); }
+  const m2 = s.match(RE_TRAIL); if (m2) { trail = m2[0]; s = s.slice(0, s.length - trail.length).trim(); }
+  if (!s) return { name: raw, icon: (n && n.icon) || '' };
+  return { name: s, icon: lead || trail || (n && n.icon) || '' };
+}
+const dName = n => nameParts(n).name;
+const dIcon = n => nameParts(n).icon;
 /* v3.1: скрытые кнопки — не показываются в быстром вводе, история остаётся в отчётах */
 const visItems = (d, keep) => S.dims[d].filter(x => !x.hidden || x.id === keep);
 const itemTxCount = (d, id) => S.tx.filter(x => x[F(d)] === id).length;
@@ -440,7 +455,7 @@ function treeRows(cn, pn, order, depth, path, showPrev) {
     const node = nodeFor(d, r.id), key = path + '/' + r.id, can = depth < order.length - 1;
     const open = can && ui.repOpen[key];
     const cv = r.c ? r.c.v : 0, pv = r.p ? r.p.v : 0, share = base ? cv / base * 100 : 0;
-    let h = `<button class="cmp lv${depth}" ${can ? `data-act="rtoggle" data-id="${esc(key)}"` : ''} style="padding-left:${depth * 12}px"><span class="chev">${can ? (open ? '▾' : '▸') : ''}</span>${dot(node)}<span class="sp"><b>${esc(node.name)}</b> <small>${Math.round(share)}%</small><div class="bar"><i style="width:${share}%;background:${validColor(node.color)}"></i></div></span><span style="text-align:right"><b>${money(cv)}</b>${showPrev ? `<br><small>было ${money(pv)}</small> ${dl(cv, pv)}` : ''}</span></button>`;
+    let h = `<button class="cmp lv${depth}" ${can ? `data-act="rtoggle" data-id="${esc(key)}"` : ''} style="padding-left:${depth * 12}px"><span class="chev">${can ? (open ? '▾' : '▸') : ''}</span>${dot(node)}<span class="sp"><b>${esc(dName(node))}</b> <small>${Math.round(share)}%</small><div class="bar"><i style="width:${share}%;background:${validColor(node.color)}"></i></div></span><span style="text-align:right"><b>${mny(cv)}</b>${showPrev ? `<br><small>было ${mny(pv)}</small> ${dl(cv, pv)}` : ''}</span></button>`;
     if (open) h += treeRows(r.c, r.p, order, depth + 1, key, showPrev);
     return h;
   }).join('');
@@ -458,7 +473,7 @@ function render() {
   window.scrollTo(0, y);
 }
 const hero = (title, sub = '', arrows = '') => `<section class="hero"><div class="hero-bar">${arrows ? arrows.l : '<span style="width:46px"></span>'}<div class="hero-title">${title}</div>${arrows ? arrows.r : '<span style="width:46px"></span>'}</div>${sub}</section>`;
-const dot = (n) => `<span class="dot" style="background:${tint(n.color)}">${esc(n.icon)}</span>`;
+const dot = (n) => `<span class="dot" style="background:${tint(n.color)}">${esc(dIcon(n))}</span>`;
 
 function groupData(list, d) {
   const m = new Map();
@@ -499,31 +514,33 @@ function renderHome() {
   const dd = donutDim(), data = groupData(list, dd), total = round2(data.reduce((s, d) => s + d.v, 0));
   const arrows = periodArrows();
   const bal = round2(inc - exp);
-  const sum = `<div class="hero-sum"><div class="hs-main"><small>Баланс периода</small><b>${bal < 0 ? '−' : ''}${money(Math.abs(bal))}</b></div>
-    <div class="hs-row"><div><small>Доходы</small><b class="pos">${inc ? '+' : ''}${money(inc)}</b></div><div><small>Расходы</small><b class="neg">${exp ? '−' : ''}${money(exp)}</b></div></div></div>`;
+  const sum = `<div class="hero-sum"><div class="hs-main"><small>Баланс периода</small><b>${bal < 0 ? '−' : ''}${mny(Math.abs(bal))}</b></div>
+    <div class="hs-row"><div><small>Доходы</small><b class="pos">${inc ? '+' : ''}${mny(inc)}</b></div><div><small>Расходы</small><b class="neg">${exp ? '−' : ''}${mny(exp)}</b></div></div></div>`;
   const sel = DIM_ORDER.map(d => `<select data-change="fdim" data-d="${d}" class="${ui.f[d] ? 'on' : ''}" aria-label="${DIMS[d].title}"><option value="">${DIMS[d].all}</option>${S.dims[d].map(c => `<option value="${c.id}" ${ui.f[d] === c.id ? 'selected' : ''}>${esc(c.icon + ' ' + c.name)}</option>`).join('')}</select>`).join('');
   const filters = periodFilters(ri, sel);
 
   const path = ui.order.filter(d => ui.f[d]);
-  const crumb = path.length ? `<button class="crumb" data-act="drill-up">‹ ${path.map(d => { const n = nodeFor(d, ui.f[d]); return esc(n.icon + ' ' + n.name); }).join(' › ')}</button>` : '';
+  const crumb = path.length ? `<button class="crumb" data-act="drill-up">‹ ${path.map(d => { const n = nodeFor(d, ui.f[d]); return esc(dIcon(n) + ' ' + dName(n)); }).join(' › ')}</button>` : '';
   const lastSet = path.length ? nodeFor(path[path.length - 1], ui.f[path[path.length - 1]]) : null;
-  const center = `<div class="donut-c">${lastSet ? `<span class="ic">${esc(lastSet.icon)}</span>` : ''}<small>${esc(lastSet ? lastSet.name : 'Расходы')}</small><b>${total ? money(total) : '0\u00a0₽'}</b></div>`;
+  const center = `<div class="donut-c">${lastSet ? `<span class="ic">${esc(dIcon(lastSet))}</span>` : ''}<small>${esc(lastSet ? dName(lastSet) : 'Расходы')}</small><b>${total ? mny(total) : '0\u00a0₽'}</b></div>`;
   const budgetOn = ui.period === 'month';
   const legend = data.map(d => {
     const pct = total ? Math.round(d.v / total * 1000) / 10 : 0;
     const lim = budgetOn && !path.length ? Number(S.budgets[dd + ':' + d.id]) || 0 : 0;
     const bar = lim ? `<div class="bar"><i class="${d.v > lim ? 'over' : d.v > lim * .8 ? 'warn' : ''}" style="width:${Math.min(100, d.v / lim * 100)}%"></i></div>` : '';
-    return `<button class="lg" data-act="slice" data-id="${esc(d.id)}">${dot(d.node)}<span class="nm"><b>${esc(d.node.name)}</b><small>${String(pct).replace('.', ',')}%${d.node.hint ? ' · ' + esc(d.node.hint) : ''}${lim ? ` · лимит ${money(lim)}` : ''}</small>${bar}</span><span class="am">${money(d.v)}</span></button>`;
+    return `<button class="lg" data-act="slice" data-id="${esc(d.id)}">${dot(d.node)}<span class="nm"><b>${esc(dName(d.node))}</b><small>${String(pct).replace('.', ',')}%${d.node.hint ? ' · ' + esc(d.node.hint) : ''}${lim ? ` · лимит ${mny(lim)}` : ''}</small>${bar}</span><span class="am">${mny(d.v)}</span></button>`;
   }).join('');
+  const debtSum = round2(list.filter(x => x.type === 'expense' && isDebtTx(x)).reduce((t, x) => t + x.amount, 0));
+  const debtNote = debtSum > 0 && total > 0 ? `<div class="debt-note"><span>🏦 Платежи по долгам <b>${mny(debtSum)}</b></span><span>Остальные траты <b>${mny(round2(total - debtSum))}</b></span></div>` : '';
   const nextD = ui.order.find(d => !ui.f[d] && d !== dd);
   const donutCard = `<section class="card">
     <div class="row dim-row"><small class="sp">Показать по</small>${orderTabs().replace('class="tabs sm"', 'class="tabs sm inl"')}</div>
     ${crumb}
     <div class="donut-wrap${total ? '' : ' is-empty'}">${donutSvg(data, total)}${center}</div>
-    ${total ? `<div class="hint ctr">Разрез: <b>${DIMS[dd].title}</b>${nextD ? ` · тап по сектору → «${DIMS[nextD].title}»` : ''}</div><div class="legend">${legend}</div>` : (S.tx.length ? `<div class="empty-hero"><span class="ei">📭</span><b>Нет трат за этот период</b><small>Смени период или фильтры выше</small></div>` : `<div class="empty-hero"><span class="ei">✨</span><b>Пока ни одной траты</b><small>Нажми зелёный «+» внизу — сумма, «на&nbsp;что» — и&nbsp;готово</small></div>`)}
+    ${total ? `<div class="hint ctr">Разрез: <b>${DIMS[dd].title}</b>${nextD ? ` · тап по сектору → «${DIMS[nextD].title}»` : ''}</div>${debtNote}<div class="legend">${legend}</div>` : (S.tx.length ? `<div class="empty-hero"><span class="ei">📭</span><b>Нет трат за этот период</b><small>Смени период или фильтры выше</small></div>` : `<div class="empty-hero"><span class="ei">✨</span><b>Пока ни одной траты</b><small>Нажми зелёный «+» внизу — сумма, «на&nbsp;что» — и&nbsp;готово</small></div>`)}
   </section>`;
 
-  const accs = S.settings.showAccounts ? `<div class="accs">${S.accounts.map(a => { const b = accBalance(a.id); return `<div><small>${esc(a.icon)} ${esc(a.name)}</small><b class="${b < 0 ? 'neg' : ''}">${money(b)}</b></div>`; }).join('')}</div>` : '';
+  const accs = S.settings.showAccounts ? `<div class="accs">${S.accounts.map(a => { const b = accBalance(a.id); return `<div><small>${esc(a.icon)} ${esc(a.name)}</small><b class="${b < 0 ? 'neg' : ''}">${mny(b)}</b></div>`; }).join('')}</div>` : '';
 
   const shown = list.slice(0, ui.limit);
   let html = '', curDay = '';
@@ -537,7 +554,7 @@ function renderHome() {
       const d = pdate(x.date);
       const nm = x.date === todayS ? 'Сегодня' : x.date === yest ? 'Вчера' : dayLabel(d);
       const dt = dayTotals[x.date] || 0;
-      html += `<div class="day"><span>${esc(nm)}</span><span>${dt ? (dt > 0 ? '+' : '−') + money(Math.abs(dt)) : ''}</span></div><div class="txs">`;
+      html += `<div class="day"><span>${esc(nm)}</span><span>${dt ? (dt > 0 ? '+' : '−') + mny(Math.abs(dt)) : ''}</span></div><div class="txs">`;
     }
     html += txRow(x);
   });
@@ -554,21 +571,22 @@ function whoStrip(ri) {
   if (!rows.length) return '';
   return `<section class="card goals-card">
     <div class="row"><h3 class="sp" style="margin:0">На кого</h3><small>${esc(ri.label)}</small><button class="btn sm" data-act="nav" data-s="who">Все ›</button></div>
-    <div class="goals-strip">${rows.map(r => `<button class="gpill ${ui.f.who === r.t.id ? 'on' : ''}" data-act="pill-who" data-id="${r.t.id}" style="border-color:${validColor(r.t.color)}"><span>${esc(r.t.icon)}</span><span class="gn">${esc(r.t.name)}</span><b>${money(r.v)}</b></button>`).join('')}</div>
+    <div class="goals-strip">${rows.map(r => `<button class="gpill ${ui.f.who === r.t.id ? 'on' : ''}" data-act="pill-who" data-id="${r.t.id}" style="border-color:${validColor(r.t.color)}"><span>${esc(dIcon(r.t))}</span><span class="gn">${esc(dName(r.t))}</span><b>${mny(r.v)}</b></button>`).join('')}</div>
   </section>`;
 }
-const chip = (d, id) => { const n = item(d, id); return n ? `<span class="gchip" style="background:${tint(n.color)};color:${validColor(n.color)}">${esc(n.icon)} ${esc(n.name)}</span>` : ''; };
+const isDebtTx = x => { const w = item('what', x.whatId); return !!(x.debtId || (w && w.debt)); };
+const chip = (d, id) => { const n = item(d, id); return n ? `<span class="gchip" style="background:${tint(n.color)};color:${validColor(n.color)}">${esc(dIcon(n))} ${esc(dName(n))}</span>` : ''; };
 function txRow(x) {
   if (x.type === 'transfer') {
-    return `<button class="tx" data-act="edit" data-id="${x.id}"><span class="dot" style="background:#6aa9ff2e">🔁</span><span class="nm"><b>Между счетами</b><small>${esc(account(x.acc).name)} → ${esc(account(x.to).name)}${x.note ? ' · ' + esc(x.note) : ''}</small></span><span class="am" style="color:var(--blue)">${money(x.amount)}</span></button>`;
+    return `<button class="tx" data-act="edit" data-id="${x.id}"><span class="dot" style="background:#6aa9ff2e">🔁</span><span class="nm"><b>Между счетами</b><small>${esc(account(x.acc).name)} → ${esc(account(x.to).name)}${x.note ? ' · ' + esc(x.note) : ''}</small></span><span class="am" style="color:var(--blue)">${mny(x.amount)}</span></button>`;
   }
   if (x.type === 'income') {
     const n = nodeFor('income', x.incId), sub = [x.note, S.settings.showAccounts ? account(x.acc).name : ''].filter(Boolean).join(' · ');
-    return `<button class="tx" data-act="edit" data-id="${x.id}">${dot(n)}<span class="nm"><b>${esc(n.name)}</b><small>${esc(sub)}</small></span><span class="am pos">+${money(x.amount)}</span></button>`;
+    return `<button class="tx" data-act="edit" data-id="${x.id}">${dot(n)}<span class="nm"><b>${esc(dName(n))}</b><small>${esc(sub)}</small></span><span class="am pos">+${mny(x.amount)}</span></button>`;
   }
   const what = nodeFor('what', x.whatId), where = item('where', x.whereId);
   const sub = [where ? where.name : '', x.note, S.settings.showAccounts ? account(x.acc).name : ''].filter(Boolean).join(' · ');
-  return `<button class="tx" data-act="edit" data-id="${x.id}">${dot(what)}<span class="nm"><b>${esc(what.name)}</b>${chip('who', x.whoId)}<small>${esc(sub)}</small></span><span class="am">−${money(x.amount)}</span></button>`;
+  return `<button class="tx" data-act="edit" data-id="${x.id}">${dot(what)}<span class="nm"><b>${esc(dName(what))}</b>${chip('who', x.whoId)}${isDebtTx(x) ? '<span class="dchip">🏦 долг</span>' : ''}<small>${esc(sub)}</small></span><span class="am">−${mny(x.amount)}</span></button>`;
 }
 
 /* ---- reports ---- */
@@ -579,8 +597,8 @@ function renderReports() {
   const cur = mf(y, m), prev = mf(y, m - 1);
   const arrows = { l: `<button class="ib" data-act="rshift" data-d="-1">‹</button>`, r: `<button class="ib" data-act="rshift" data-d="1">›</button>` };
   const dd = round2(cur.exp - prev.exp);
-  const sub = `<div class="hero-sum"><div class="hs-main"><small>Расходы за месяц</small><b>${money(cur.exp)}</b></div>
-    <div class="hs-row"><div><small>Прошлый месяц</small><b>${money(prev.exp)}</b></div><div><small>Разница</small><b class="${dd > 0 ? 'neg' : 'pos'}">${dd > 0 ? '+' : dd < 0 ? '−' : ''}${money(Math.abs(dd))}</b></div></div></div>`;
+  const sub = `<div class="hero-sum"><div class="hs-main"><small>Расходы за месяц</small><b>${mny(cur.exp)}</b></div>
+    <div class="hs-row"><div><small>Прошлый месяц</small><b>${mny(prev.exp)}</b></div><div><small>Разница</small><b class="${dd > 0 ? 'neg' : 'pos'}">${dd > 0 ? '+' : dd < 0 ? '−' : ''}${mny(Math.abs(dd))}</b></div></div></div>`;
   const months = []; for (let i = 5; i >= 0; i--) { const d = new Date(y, m - i, 1); months.push({ y: d.getFullYear(), m: d.getMonth(), ...mf(d.getFullYear(), d.getMonth()) }); }
   const mx = Math.max(1, ...months.map(x => Math.max(x.inc, x.exp)));
   const W = 320, H = 150, bw = 16, gw = W / 6;
@@ -605,7 +623,7 @@ function renderReports() {
   const totLim = withSp.reduce((s, r) => s + r.lim, 0), totSp = withSp.reduce((s, r) => s + r.sp, 0);
   const brows = withSp.map(r => {
     const p = r.sp / r.lim * 100;
-    return `<div style="padding:8px 0"><div class="row"><span>${esc(r.n.icon)} ${esc(r.n.name)} <small class="muted">· ${DIMS[r.d].title}</small></span><span class="sp"></span><b class="${r.sp > r.lim ? 'neg' : ''}">${money(r.sp)}</b><small>/ ${money(r.lim)}</small></div><div class="bar"><i class="${p > 100 ? 'over' : p > 80 ? 'warn' : ''}" style="width:${Math.min(100, p)}%"></i></div><small>${r.sp > r.lim ? 'Перебор ' + money(r.sp - r.lim) : 'Осталось ' + money(r.lim - r.sp)}</small></div>`;
+    return `<div style="padding:8px 0"><div class="row"><span>${esc(r.n.icon)} ${esc(r.n.name)} <small class="muted">· ${DIMS[r.d].title}</small></span><span class="sp"></span><b class="${r.sp > r.lim ? 'neg' : ''}">${mny(r.sp)}</b><small>/ ${mny(r.lim)}</small></div><div class="bar"><i class="${p > 100 ? 'over' : p > 80 ? 'warn' : ''}" style="width:${Math.min(100, p)}%"></i></div><small>${r.sp > r.lim ? 'Перебор ' + mny(r.sp - r.lim) : 'Осталось ' + mny(r.lim - r.sp)}</small></div>`;
   }).join('');
   const budget = `<section class="card"><div class="row"><h3 class="sp" style="margin:0">Лимиты на месяц</h3><button class="btn sm" data-act="budgets">Настроить</button></div>
     ${withSp.length ? `<div class="hint">Лимиты независимы: суммировать их не нужно. По каждому — потрачено / лимит.</div>${brows}` : '<div class="hint">Лимиты не заданы. Можно задать по любому пункту «На кого», «Где» или «На что» — появятся полоски прогресса.</div>'}</section>`;
@@ -623,16 +641,16 @@ function renderWho() {
     const cnt = S.tx.filter(x => x.type === 'expense' && x.whoId === t.id).length;
     const bar = all > 0 ? `<div class="bar" style="height:10px;margin-top:10px"><i style="width:${Math.min(100, per / all * 100)}%;background:${validColor(t.color)}"></i></div>` : '';
     return `<button class="card tcard" data-act="who-open" data-id="${t.id}" style="width:calc(100% - 28px);text-align:left">
-      <div class="row"><span class="dot" style="background:${tint(t.color)};width:44px;height:44px;border-radius:14px;display:grid;place-items:center;font-size:24px">${esc(t.icon)}</span>
-        <span class="sp"><b style="font-size:18px">${esc(t.name)}</b>${t.hint ? `<small style="display:block">${esc(t.hint)}</small>` : ''}</span>
-        <span style="text-align:right"><b style="font-size:18px">${money(per)}</b><small style="display:block">за период</small></span></div>
+      <div class="row"><span class="dot" style="background:${tint(t.color)};width:44px;height:44px;border-radius:14px;display:grid;place-items:center;font-size:24px">${esc(dIcon(t))}</span>
+        <span class="sp"><b style="font-size:18px">${esc(dName(t))}</b>${t.hint ? `<small style="display:block">${esc(t.hint)}</small>` : ''}</span>
+        <span style="text-align:right"><b style="font-size:18px">${mny(per)}</b><small style="display:block">за период</small></span></div>
       ${bar}
-      <div class="row" style="margin-top:8px"><small class="sp">Всего за всё время</small><b>${money(all)}</b></div>
+      <div class="row" style="margin-top:8px"><small class="sp">Всего за всё время</small><b>${mny(all)}</b></div>
       ${cnt ? `<small class="muted">${cnt} операций</small>` : '<small class="muted">Пока нет трат</small>'}
     </button>`;
   }).join('');
-  const sub = `<div class="hero-sum"><div class="hs-main"><small>Потрачено за период</small><b>${money(periodTot)}</b></div>
-    <div class="hs-row"><div><small>Всего за всё время</small><b>${money(allTot)}</b></div><div><small>Пунктов</small><b>${S.dims.who.length}</b></div></div></div>`;
+  const sub = `<div class="hero-sum"><div class="hs-main"><small>Потрачено за период</small><b>${mny(periodTot)}</b></div>
+    <div class="hs-row"><div><small>Всего за всё время</small><b>${mny(allTot)}</b></div><div><small>Пунктов</small><b>${S.dims.who.length}</b></div></div></div>`;
   return hero(esc(ri.label), sub, arrows) + periodFilters(ri) + cards +
     `<div class="pad"><button class="btn block" data-act="m-list" data-t="who">Настроить «На кого»</button></div>
      <div class="hint" style="margin:12px 20px">«На кого» — первый уровень: человек или объект, на кого ушли деньги. Дальше — «Где» и «На что». Нажми на карточку — увидишь, где и на что тратилось.</div>`;
@@ -646,8 +664,8 @@ function renderWhoDetail(ri, arrows) {
     if (al.length) { list = al; note = 'За выбранный период пусто — показываю все операции.'; }
   }
   const tree = buildTree(ri.from, ri.to, ['where', 'what'], x => x.whoId === t.id);
-  const sub = `<div class="hero-sum"><div class="hs-main"><small>${esc(lbl(t))} за период</small><b>${money(per)}</b></div>
-    <div class="hs-row"><div><small>Всего за всё время</small><b>${money(all)}</b></div><div><small>Операций</small><b>${list.length}</b></div></div></div>`;
+  const sub = `<div class="hero-sum"><div class="hs-main"><small>${esc(lbl(t))} за период</small><b>${mny(per)}</b></div>
+    <div class="hs-row"><div><small>Всего за всё время</small><b>${mny(all)}</b></div><div><small>Операций</small><b>${list.length}</b></div></div></div>`;
   const br = `<section class="card"><button class="crumb" data-act="who-back">‹ Все «На кого»</button>
     ${note ? `<div class="hint">${note}</div>` : ''}
     <h3>Где → на что</h3>
@@ -665,7 +683,7 @@ function renderWhoDetail(ri, arrows) {
     html += txRow(x);
   });
   if (list.length) html += '</div>';
-  return hero(esc(t.icon + ' ' + t.name), sub, arrows) + br + (html ? `<div class="pad" style="padding-bottom:0"><h3 style="margin:8px 4px 0;font-size:17px">Операции</h3></div>` + html : '<div class="empty">Пока пусто</div>');
+  return hero(esc(dIcon(t) + ' ' + dName(t)), sub, arrows) + br + (html ? `<div class="pad" style="padding-bottom:0"><h3 style="margin:8px 4px 0;font-size:17px">Операции</h3></div>` + html : '<div class="empty">Пока пусто</div>');
 }
 
 /* ---- debts ---- */
@@ -676,13 +694,18 @@ function renderDebts() {
     tot += rest; paidTot += paid;
     const pct = init > 0 ? Math.min(100, paid / init * 100) : 0;
     const cnt = S.tx.filter(x => x.debtId === d.id).length;
-    return `<section class="card"><div class="row"><span style="font-size:26px">${esc(d.icon || '🏦')}</span><b class="sp" style="font-size:18px">${esc(d.name)}</b><b style="font-size:18px">${init > 0 ? money(rest) : '—'}</b></div>
-      ${init > 0 ? `<div class="bar" style="height:12px;margin-top:10px"><i style="width:${pct}%"></i></div><div class="row" style="margin-top:6px"><small class="sp">Выплачено ${money(paid)} из ${money(init)}</small><small>${Math.round(pct)}%</small></div>${rest === 0 ? '<div class="pos" style="margin-top:6px">🎉 Долг закрыт!</div>' : ''}` : `<div class="hint">Остаток не указан — нажми «Изменить» и впиши, сколько осталось платить.${paid ? ' Уже внесено платежей: ' + money(paid) : ''}</div>`}
+    return `<section class="card"><div class="row"><span style="font-size:26px">${esc(d.icon || '🏦')}</span><b class="sp" style="font-size:18px">${esc(d.name)}</b><b style="font-size:18px">${init > 0 ? mny(rest) : '—'}</b></div>
+      ${init > 0 ? `<div class="bar" style="height:12px;margin-top:10px"><i style="width:${pct}%"></i></div><div class="row" style="margin-top:6px"><small class="sp">Выплачено ${mny(paid)} из ${mny(init)}</small><small>${Math.round(pct)}%</small></div>${rest === 0 ? '<div class="pos" style="margin-top:6px">🎉 Долг закрыт!</div>' : ''}` : `<div class="hint">Остаток не указан — нажми «Изменить» и впиши, сколько осталось платить.${paid ? ' Уже внесено платежей: ' + mny(paid) : ''}</div>`}
       <div class="row" style="margin-top:12px;gap:8px"><button class="btn primary sp" data-act="debt-pay" data-id="${d.id}">+ Платёж</button><button class="btn" data-act="debt-edit" data-id="${d.id}">Изменить</button></div>
       ${cnt ? `<div class="hint">Платежей: ${cnt} · <a href="#" data-act="debt-hist" data-id="${d.id}" style="color:#6df09b">история</a></div>` : ''}</section>`;
   }).join('');
-  const sub = `<div class="hero-sum"><div class="hs-main"><small>Всего осталось выплатить</small><b>${money(tot)}</b></div><div class="hs-row"><div><small>Уже выплачено</small><b class="pos">${money(paidTot)}</b></div><div><small>Долгов</small><b>${S.debts.length}</b></div></div></div>`;
-  return hero('Долги', sub) + cards + `<div class="pad"><button class="btn block" data-act="debt-add">+ Добавить долг</button></div><div class="hint" style="margin:12px 20px">Платёж записывается как расход «На что: Платёж по долгу» (где — «Обязательные платежи») и сразу уменьшает остаток. Удалишь операцию — остаток вернётся.</div>`;
+  const sub = `<div class="hero-sum"><div class="hs-main"><small>Всего осталось выплатить</small><b>${mny(tot)}</b></div><div class="hs-row"><div><small>Уже выплачено</small><b class="pos">${mny(paidTot)}</b></div><div><small>Долгов</small><b>${S.debts.length}</b></div></div></div>`;
+  const loose = S.tx.filter(x => x.type === 'expense' && isDebtTx(x) && !S.debts.some(d => d.id === x.debtId)).sort(cmpTx);
+  const looseSum = round2(loose.reduce((t, x) => t + x.amount, 0));
+  const looseCard = loose.length ? `<section class="card"><div class="row"><span style="font-size:24px">🏦</span><b class="sp" style="font-size:17px">Платежи по долгу без привязки</b><b>${mny(looseSum)}</b></div>
+    <div class="hint">Эти платежи записаны как «Платёж по долгу», но не привязаны к Ozon или Сплиту (например, пришли из импорта). Открой платёж и выбери долг — он попадёт в остаток.</div>
+    <div class="list" style="margin-top:8px">${loose.slice(0, 8).map(x => `<button class="li" data-act="edit" data-id="${x.id}"><span class="t"><b>${x.date.split('-').reverse().join('.')}</b><small>${esc([nodeFor('who', x.whoId) && dName(nodeFor('who', x.whoId)), x.note].filter(Boolean).join(' · '))}</small></span><b>${mny(x.amount)}</b></button>`).join('')}</div>${loose.length > 8 ? `<div class="hint">…и ещё ${loose.length - 8}</div>` : ''}</section>` : '';
+  return hero('Долги', sub) + cards + looseCard + `<div class="pad"><button class="btn block" data-act="debt-add">+ Добавить долг</button></div><div class="hint" style="margin:12px 20px">Платёж записывается как расход «На что: Платёж по долгу» (где — «Обязательные платежи») и сразу уменьшает остаток. Удалишь операцию — остаток вернётся.</div>`;
 }
 
 /* ---- more ---- */
@@ -716,7 +739,7 @@ function renderMore() {
     ${it('m-demo', '🧪', 'Демо-данные', 'заменит все данные примером')}
     ${it('m-wipe', '🗑️', 'Стереть все данные', 'вернуть начальные списки')}
   </div></div>
-  <div class="hint" style="margin:14px 22px">Данные хранятся только на этом устройстве (localStorage). Скрыть или удалить кнопку: зажми её в быстром вводе или открой «Ещё» → «Кнопки».<br>Делай резервную копию — например, раз в неделю.<br>Бюджет v3.1.1 · ${S.tx.length} операций${S.migratedFrom ? `<br>Данные перенесены из v${S.migratedFrom}. Копия до переноса лежит на этом устройстве (ключ ${BK_KEY}).` : ''}</div>
+  <div class="hint" style="margin:14px 22px">Данные хранятся только на этом устройстве (localStorage). Скрыть или удалить кнопку: зажми её в быстром вводе или открой «Ещё» → «Кнопки».<br>Делай резервную копию — например, раз в неделю.<br>Бюджет v3.2.0 · ${S.tx.length} операций${S.migratedFrom ? `<br>Данные перенесены из v${S.migratedFrom}. Копия до переноса лежит на этом устройстве (ключ ${BK_KEY}).` : ''}</div>
   <input type="file" id="restore-file" accept=".json,application/json" hidden>`;
 }
 
@@ -892,7 +915,7 @@ function updateQA() {
   $('#qa-body').innerHTML = qaBody();
   if (scr) scr.scrollTop = st;
 }
-const tile = (act, id, n, on, extra = '') => `<button class="tile ${on ? 'on' : ''}" data-act="${act}" data-id="${esc(id)}" ${extra}${act === 'qa-what' || act === 'qa-inc' ? ` data-lp="${act === 'qa-inc' ? 'income' : 'what'}"` : ''}><span class="ti" style="background:${tint(n.color)}">${esc(n.icon)}</span><span class="tn">${esc(n.name)}</span>${n.hint ? `<span class="th">${esc(n.hint)}</span>` : ''}</button>`;
+const tile = (act, id, n, on, extra = '') => `<button class="tile ${on ? 'on' : ''}" data-act="${act}" data-id="${esc(id)}" ${extra}${act === 'qa-what' || act === 'qa-inc' ? ` data-lp="${act === 'qa-inc' ? 'income' : 'what'}"` : ''}><span class="ti" style="background:${tint(n.color)}">${esc(dIcon(n))}</span><span class="tn">${esc(dName(n))}</span>${n.hint ? `<span class="th">${esc(n.hint)}</span>` : ''}</button>`;
 const addTile = (d, cls = 'tile') => `<button class="${cls} add" data-act="qa-add" data-d="${d}" aria-label="Добавить в список «${esc((DIMS[d] || { title: 'Долги' }).title)}»">${cls === 'wt' ? '<span class="wi">＋</span><span class="wn">Добавить</span>' : '<span class="ti">＋</span><span class="tn">Добавить</span>'}</button>`;
 function qaBody() {
   if (qa.type === 'transfer') {
@@ -902,8 +925,8 @@ function qaBody() {
   if (qa.type === 'income') {
     return `<div class="qa-sec"><div class="qa-sec-h">Откуда доход</div><div class="qa-grid in">${visItems('income', qa.inc).map(c => tile('qa-inc', c.id, c, qa.inc === c.id)).join('')}${addTile('income')}</div></div>`;
   }
-  const who = `<div class="qa-sec"><div class="qa-sec-h"><span class="n">1</span>На кого</div><div class="chips who">${visItems('who', qa.who).map(t => `<button data-lp="who" class="tchip ${qa.who === t.id ? 'on' : ''}" data-act="qa-who" data-id="${esc(t.id)}" style="${qa.who === t.id ? 'border-color:' + validColor(t.color) + ';background:' + tint(t.color) : ''}">${esc(t.icon)} ${esc(t.name)}${t.hint ? ` <small>${esc(t.hint)}</small>` : ''}</button>`).join('')}<button class="tchip add" data-act="qa-add" data-d="who" aria-label="Добавить в «На кого»">＋</button></div></div>`;
-  const where = `<div class="qa-sec"><div class="qa-sec-h"><span class="n">2</span>Где <small>${qa.where ? '' : 'не выбрал — подставлю по «На что»'}</small></div><div class="wgrid">${visItems('where', qa.where).map(w => `<button data-lp="where" class="wt ${qa.where === w.id ? 'on' : ''}" data-act="qa-where" data-id="${esc(w.id)}"><span class="wi" style="background:${tint(w.color)}">${esc(w.icon)}</span><span class="wn">${esc(w.name)}</span></button>`).join('')}${addTile('where', 'wt')}</div></div>`;
+  const who = `<div class="qa-sec"><div class="qa-sec-h"><span class="n">1</span>На кого</div><div class="chips who">${visItems('who', qa.who).map(t => `<button data-lp="who" class="tchip ${qa.who === t.id ? 'on' : ''}" data-act="qa-who" data-id="${esc(t.id)}" style="${qa.who === t.id ? 'border-color:' + validColor(t.color) + ';background:' + tint(t.color) : ''}">${esc(dIcon(t))} ${esc(dName(t))}${t.hint ? ` <small>${esc(t.hint)}</small>` : ''}</button>`).join('')}<button class="tchip add" data-act="qa-add" data-d="who" aria-label="Добавить в «На кого»">＋</button></div></div>`;
+  const where = `<div class="qa-sec"><div class="qa-sec-h"><span class="n">2</span>Где <small>${qa.where ? '' : 'не выбрал — подставлю по «На что»'}</small></div><div class="wgrid">${visItems('where', qa.where).map(w => `<button data-lp="where" class="wt ${qa.where === w.id ? 'on' : ''}" data-act="qa-where" data-id="${esc(w.id)}"><span class="wi" style="background:${tint(w.color)}">${esc(dIcon(w))}</span><span class="wn">${esc(dName(w))}</span></button>`).join('')}${addTile('where', 'wt')}</div></div>`;
   const wi = item('what', qa.what);
   let what;
   if (wi && wi.debt) {
@@ -1019,7 +1042,7 @@ function accsSheet() {
     title: 'Счета',
     html: `<div class="list"><label class="li switch" style="cursor:pointer"><span class="t"><b>Показывать счета и переводы</b><small>Выключено — все операции на одном счёте «Общий»</small></span><input type="checkbox" id="acc-toggle" data-change="acc-toggle" ${S.settings.showAccounts ? 'checked' : ''}></label></div>
       <div class="hint">Идея: зарплата → «ВТБ» → алименты с ВТБ → перевод на «Яндекс» (накопительный, ежедневный %). Перевод — это не расход. Проценты от Яндекса записывай как «Прочий доход» на счёт Яндекс.</div>
-      <div class="list" style="margin-top:8px">${S.accounts.map(a => `<button class="li" data-act="acc-open" data-id="${a.id}"><span class="ic">${esc(a.icon)}</span><span class="t"><b>${esc(a.name)}</b><small>${esc(a.note || '')}</small></span><b class="${accBalance(a.id) < 0 ? 'neg' : ''}">${money(accBalance(a.id))}</b></button>`).join('')}</div>
+      <div class="list" style="margin-top:8px">${S.accounts.map(a => `<button class="li" data-act="acc-open" data-id="${a.id}"><span class="ic">${esc(a.icon)}</span><span class="t"><b>${esc(a.name)}</b><small>${esc(a.note || '')}</small></span><b class="${accBalance(a.id) < 0 ? 'neg' : ''}">${mny(accBalance(a.id))}</b></button>`).join('')}</div>
       <button class="btn block" style="margin-top:12px" data-act="acc-new">+ Новый счёт</button>`,
   };
 }
@@ -1045,7 +1068,7 @@ function listsSheet() {
   const intro = { who: 'Первый уровень: на кого ушли деньги. «Я» — всегда первый, «Командировка» — всегда последняя.', where: 'Второй уровень: в каком месте или канале заплатил.', what: 'Третий уровень: что купил. Тап по пункту в быстром вводе сразу сохраняет трату.', income: 'Источники дохода — для вкладки «Доход».' }[d];
   const row = t => `<div class="li btn-li ${t.hidden ? 'is-hidden' : ''}">
       <button class="row sp" data-act="item-edit" data-d="${d}" data-id="${esc(t.id)}" style="gap:10px;min-height:48px;text-align:left">
-        <span class="ic" style="background:${tint(t.color)}">${esc(t.icon)}</span>
+        <span class="ic" style="background:${tint(t.color)}">${esc(dIcon(t))}</span>
         <span class="t"><b>${esc(t.name)}</b>${t.hint ? `<small>${esc(t.hint)}</small>` : ''}${t.hidden ? '<small class="hid-tag">🙈 скрыта</small>' : ''}</span></button>
       ${t.first || t.last ? '<span class="mini" style="opacity:.35;display:grid;place-items:center">📌</span>' : `<span class="ord"><button class="mini sq" data-act="item-up" data-d="${d}" data-id="${esc(t.id)}" aria-label="Выше">↑</button><button class="mini sq" data-act="item-down" data-d="${d}" data-id="${esc(t.id)}" aria-label="Ниже">↓</button></span>`}
       <button class="mini sq del" data-act="lp-open-del" data-d="${d}" data-id="${esc(t.id)}" aria-label="Удалить">🗑</button>
@@ -1135,7 +1158,7 @@ function lpHtml() {
   const d = lp.dim, it = item(d, lp.id);
   if (!it) return '';
   const n = itemTxCount(d, lp.id);
-  const head = `<div class="lp-head"><span class="ic" style="background:${tint(it.color)}">${esc(it.icon)}</span><span class="t"><b>${esc(it.name)}</b><small>«${DIMS[d].title}»${n ? ` · записей: ${n}` : ''}${it.hidden ? ' · скрыта' : ''}</small></span></div>`;
+  const head = `<div class="lp-head"><span class="ic" style="background:${tint(it.color)}">${esc(dIcon(it))}</span><span class="t"><b>${esc(it.name)}</b><small>«${DIMS[d].title}»${n ? ` · записей: ${n}` : ''}${it.hidden ? ' · скрыта' : ''}</small></span></div>`;
   let body;
   if (lp.view === 'rename') {
     body = `<label class="f">Название</label><input class="input" id="lp-name" value="${esc(it.name)}" maxlength="40" autocomplete="off" enterkeyhint="done">
@@ -1227,7 +1250,7 @@ function debtSheet(id) {
     html: `<label class="f">Название</label><input class="input" id="db-name" value="${esc(d.name)}" maxlength="40" placeholder="Например: Кредитка">
       <label class="f">Иконка</label><input class="input" id="db-icon" value="${esc(d.icon || '🏦')}" maxlength="8" style="font-size:24px;text-align:center">
       <label class="f">Остаток долга сейчас, ₽</label><input class="input" id="db-rest" inputmode="decimal" value="${rest || ''}" placeholder="0">
-      <div class="hint">${id ? `Уже выплачено через приложение: ${money(paid)}. Остаток можно менять в любой момент.` : 'Платежи выбираются в быстром вводе: «На что» → «Платёж по долгу» → этот долг.'}</div>
+      <div class="hint">${id ? `Уже выплачено через приложение: ${mny(paid)}. Остаток можно менять в любой момент.` : 'Платежи выбираются в быстром вводе: «На что» → «Платёж по долгу» → этот долг.'}</div>
       <button class="btn primary block" style="margin-top:14px" data-act="db-save">Сохранить</button>
       ${id ? '<button class="btn danger block" style="margin-top:10px" data-act="db-del">Удалить долг</button>' : ''}`,
   });
@@ -1264,7 +1287,7 @@ function rulesSheet() {
 }
 function histSheet(id) {
   const d = S.debts.find(x => x.id === id);
-  return () => { const l = S.tx.filter(x => x.debtId === id).sort(cmpTx); return { title: 'Платежи: ' + d.name, html: l.length ? `<div class="list">${l.map(x => `<button class="li" data-act="edit" data-id="${x.id}"><span class="t"><b>${x.date.split('-').reverse().join('.')}</b><small>${esc(x.note || '')}</small></span><b>${money(x.amount)}</b></button>`).join('')}</div>` : '<div class="empty">Платежей нет</div>' }; };
+  return () => { const l = S.tx.filter(x => x.debtId === id).sort(cmpTx); return { title: 'Платежи: ' + d.name, html: l.length ? `<div class="list">${l.map(x => `<button class="li" data-act="edit" data-id="${x.id}"><span class="t"><b>${x.date.split('-').reverse().join('.')}</b><small>${esc(x.note || '')}</small></span><b>${mny(x.amount)}</b></button>`).join('')}</div>` : '<div class="empty">Платежей нет</div>' }; };
 }
 
 let imp = null;
@@ -1333,9 +1356,73 @@ function impSetup(text, enc, name) {
   if (map.desc < 0) { let b = 0; for (let i = 0; i < cols; i++) { if (i === map.date || i === map.amount) continue; const l = body.reduce((s, r) => s + (r[i] || '').length, 0); if (l > b) { b = l; map.desc = i; } } }
   const sign = rows.slice(header ? 1 : 0).some(r => parseAmount(r[map.amount]) < 0) ? 'sign' : 'allexp';
   imp = { name, enc, delim, rows, header, map, sign, skipDup: true, cols };
+  // собственный экспорт «дата;сумма;на_кого;где;на_что;заметка» — читаем колонки напрямую, без правил
+  if (header) {
+    const hs = first.map(h => String(h).toLowerCase().trim());
+    const ix = n => hs.indexOf(n);
+    if (ix('на_кого') >= 0 && ix('где') >= 0 && ix('на_что') >= 0 && ix('дата') >= 0 && ix('сумма') >= 0) {
+      imp.own = { date: ix('дата'), amount: ix('сумма'), who: ix('на_кого'), where: ix('где'), what: ix('на_что'), note: ix('заметка') };
+      imp.header = true;
+    }
+  }
 }
 
+/* пункты по имени: точное совпадение → без учёта регистра → без эмодзи в названии; иначе создаём */
+const EMOJI_RE = /\p{Extended_Pictographic}|\uFE0F|\u200D/u;
+const stripEmoji = s => String(s || '').replace(/(\p{Extended_Pictographic}|\uFE0F|\u200D|\p{Emoji_Modifier})/gu, '').replace(/\s+/g, ' ').trim();
+function edgeEmoji(name) {
+  const n = String(name || '').trim();
+  const m = n.match(/^(\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic}|\p{Emoji_Modifier})*)/u) || n.match(/(\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic}|\p{Emoji_Modifier})*)$/u);
+  return m ? m[1] : '';
+}
+function findNamed(dims, d, name) {
+  const n = String(name || '').trim(); if (!n) return null;
+  const arr = dims[d];
+  return arr.find(x => x.name === n) || arr.find(x => x.name.toLowerCase() === n.toLowerCase())
+    || (stripEmoji(n) ? arr.find(x => stripEmoji(x.name).toLowerCase() === stripEmoji(n).toLowerCase()) : null) || null;
+}
+const NEW_COLORS = COLORS;
+function ownEnsure(dims, d, name, created) {
+  const n = String(name || '').trim();
+  if (!n || n === 'Без метки') return DIMS[d].fb;
+  const f = findNamed(dims, d, n); if (f) return f.id;
+  const it = mkItem(d + '_' + uid(), n, edgeEmoji(n) || { who: '🙂', where: '📍', what: '🏷️', income: '💰' }[d], NEW_COLORS[(dims[d].length * 3) % NEW_COLORS.length]);
+  insertItem(dims, d, it); created.push(DIMS[d].title + ': ' + n);
+  return it.id;
+}
+function ownItems() {
+  const o = imp.own, dims = JSON.parse(JSON.stringify(S.dims)), created = [];
+  const dupSet = new Set(S.tx.map(x => ownKey(x)));
+  const items = []; let bad = 0, dup = 0;
+  const cell = (r, i) => i >= 0 ? String(r[i] ?? '').replace(/\s+/g, ' ').trim() : '';
+  imp.rows.slice(1).forEach(r => {
+    const date = parseDateStr(r[o.date]), a = parseAmount(r[o.amount]);
+    if (!date || !isFinite(a) || a === 0) { bad++; return; }
+    const who = cell(r, o.who), where = cell(r, o.where), what = cell(r, o.what), note = cell(r, o.note).slice(0, 200);
+    const amount = round2(Math.abs(a));
+    let it;
+    if (where === 'Между счетами') {
+      const m = what.split('→').map(s => s.trim());
+      const acc = (S.accounts.find(x => x.name === m[0]) || {}).id || 'main', to = (S.accounts.find(x => x.name === m[1]) || {}).id || 'main';
+      it = { date, type: 'transfer', amount, acc, to, note, who, where, what };
+    } else if (where === 'Доход' || (!who && a > 0)) {
+      it = { date, type: 'income', amount, incId: ownEnsure(dims, 'income', what, created), note, who, where, what };
+    } else {
+      it = { date, type: 'expense', amount, whoId: who ? ownEnsure(dims, 'who', who, created) : (findNamed(dims, 'who', 'Я') || dims.who[0]).id, whereId: ownEnsure(dims, 'where', where, created), whatId: ownEnsure(dims, 'what', what, created), note, who, where, what };
+    }
+    const key = ownKey(it); it.dup = dupSet.has(key); if (it.dup) dup++;
+    items.push(it);
+  });
+  return { items, bad, dup, created, dims };
+}
+function ownKey(x) {
+  const nm = (d, id) => { const i = item(d, id); return i ? i.name : ''; };
+  if (x.type === 'transfer') return `${x.date}|transfer|${x.amount}|${x.acc}|${x.to}|${(x.note || '').toLowerCase()}`;
+  if (x.type === 'income') return `${x.date}|income|${x.amount}|${nm('income', x.incId)}|${(x.note || '').toLowerCase()}`;
+  return `${x.date}|expense|${x.amount}|${nm('who', x.whoId)}|${nm('where', x.whereId)}|${nm('what', x.whatId)}|${(x.note || '').toLowerCase()}`;
+}
 function impItems() {
+  if (imp.own) return ownItems();
   const dupSet = new Set(S.tx.map(x => `${x.date}|${x.type}|${x.amount}|${(x.note || '').toLowerCase()}`));
   const items = []; let bad = 0, dup = 0;
   imp.rows.slice(imp.header ? 1 : 0).forEach(r => {
@@ -1357,6 +1444,7 @@ function importSheet() {
   if (!imp) return { title: 'Импорт CSV', html: `<div class="hint">Выбери файл выписки (.csv). Разделитель ; или , и кодировка UTF-8 / Windows-1251 определятся сами. Дальше — сопоставление колонок и предпросмотр: «Где» и «На что» подставятся по правилам.</div>
     <label class="btn primary block" style="margin-top:8px">Выбрать файл CSV<input type="file" accept=".csv,.txt,text/csv,text/plain" hidden data-change="imp-file"></label>
     <button class="btn block" style="margin-top:10px" data-act="m-rules">Правила для импорта →</button>` };
+  if (imp.own) return ownImportSheet();
   const { items, bad, dup } = impItems();
   const colOpt = (sel, none) => (none ? `<option value="-1" ${sel < 0 ? 'selected' : ''}>— нет —</option>` : '') + Array.from({ length: imp.cols }, (_, i) => `<option value="${i}" ${sel === i ? 'selected' : ''}>${i + 1}: ${esc((imp.rows[0][i] || '').slice(0, 24))}</option>`).join('');
   const use = items.filter(i => !(imp.skipDup && i.dup));
@@ -1375,6 +1463,22 @@ function importSheet() {
       <button class="btn primary block" style="margin-top:14px" data-act="imp-go" ${use.length ? '' : 'disabled'}>Импортировать ${use.length}</button>
       <button class="btn block" style="margin-top:8px" data-act="imp-reset">Другой файл</button>
       <button class="btn block" style="margin-top:8px" data-act="m-rules">Правила для импорта →</button>`,
+  };
+}
+
+function ownImportSheet() {
+  const { items, bad, dup, created } = ownItems();
+  const use = items.filter(i => !(imp.skipDup && i.dup));
+  const label = i => i.type === 'transfer' ? esc(i.what) : i.type === 'income' ? esc('Доход · ' + i.what) : esc([i.who || 'Я', i.where, i.what].filter(Boolean).join(' · '));
+  return {
+    title: 'Импорт CSV',
+    html: `<div class="hint">${esc(imp.name)} · ${imp.enc} · это экспорт самого «Бюджета»: «На кого», «Где», «На что», источник дохода и заметка переносятся как есть.</div>
+      ${created.length ? `<div class="hint">Будут созданы новые кнопки (${created.length}): ${esc(created.join(', '))}</div>` : ''}
+      <label class="switch" style="display:flex;min-height:46px"><span>Пропускать дубликаты (${dup})</span><input type="checkbox" data-change="imp-dup" ${imp.skipDup ? 'checked' : ''} style="width:26px;height:26px;accent-color:#22b35e"></label>
+      <div class="card" style="margin:8px 0 0;padding:10px"><b>К импорту: ${use.length}</b> <small>· не распознано строк: ${bad}</small>
+      <table class="pv"><tr><th>Дата</th><th>На кого · где · на что</th><th class="r">₽</th></tr>${use.slice(0, 12).map(i => `<tr><td>${i.date.slice(5).split('-').reverse().join('.')}</td><td>${label(i)}${i.note ? '<br><small>' + esc(i.note.slice(0, 40)) + '</small>' : ''}</td><td class="r ${i.type === 'income' ? 'pos' : ''}">${i.type === 'income' ? '+' : i.type === 'transfer' ? '' : '−'}${nf.format(i.amount)}</td></tr>`).join('')}</table>${use.length > 12 ? `<small>…и ещё ${use.length - 12}</small>` : ''}</div>
+      <button class="btn primary block" style="margin-top:14px" data-act="imp-go" ${use.length ? '' : 'disabled'}>Импортировать ${use.length}</button>
+      <button class="btn block" style="margin-top:8px" data-act="imp-reset">Другой файл</button>`,
   };
 }
 
@@ -1601,7 +1705,16 @@ function act(a, el) {
     case 'imp-reset': imp = null; refreshSheet(); break;
     case 'imp-go': {
       const { items } = impItems(), use = items.filter(i => !(imp.skipDup && i.dup));
-      use.forEach((i, k) => {
+      if (imp.own) {
+        const r = ownItems(); S.dims = r.dims;
+        r.items.filter(i => !(imp.skipDup && i.dup)).forEach((i, k) => {
+          const o = { id: uid() + k, ts: Date.now() + k, type: i.type, date: i.date, amount: i.amount, acc: i.type === 'transfer' ? i.acc : 'main', note: i.note };
+          if (i.type === 'transfer') o.to = i.to;
+          else if (i.type === 'income') o.incId = i.incId;
+          else { o.whoId = i.whoId; o.whereId = i.whereId; o.whatId = i.whatId; }
+          S.tx.push(o);
+        });
+      } else use.forEach((i, k) => {
         const o = { id: uid() + k, ts: Date.now() + k, type: i.type, date: i.date, amount: i.amount, acc: 'main', note: i.note };
         if (i.type === 'income') o.incId = i.incId; else { o.whoId = 'who_me'; o.whereId = i.whereId; o.whatId = i.whatId; }
         S.tx.push(o);

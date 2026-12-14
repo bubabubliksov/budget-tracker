@@ -321,3 +321,16 @@ body.qa-open #toast{bottom:calc(30px + var(--sb) + var(--kb, 0px))}
 .tx .am,.lg .am,.accs b,.hero,.day span:last-child{font-variant-numeric:tabular-nums}
 .tabs.amt-mode button{white-space:nowrap;font-size:14px;padding:0 6px}
 @media (prefers-reduced-motion:reduce){#fab{transition:none}}
+
+/* ---------- v3.2: реальные данные ---------- */
+.kop{font-size:.72em;opacity:.62;font-weight:600;letter-spacing:0}
+.lg .nm b,.cmp .sp b{white-space:normal;overflow:visible;text-overflow:clip;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.2;overflow-wrap:anywhere}
+.legend{padding-bottom:8px}
+
+.tile .tn,.wt .wn{-webkit-line-clamp:3}
+.dchip{display:inline-flex;align-items:center;gap:3px;margin:3px 0 0 0;padding:1px 7px;border-radius:8px;font-size:11px;font-weight:600;line-height:1.35;background:#f9731626;color:#ffb27a;vertical-align:middle}
+.debt-note{display:flex;flex-direction:column;gap:3px;margin:6px 0 2px;padding:8px 12px;border-radius:12px;background:#f9731614;border:1px solid #f9731633;font-size:13px;color:var(--muted)}
+.debt-note > span{display:flex;justify-content:space-between;gap:10px}
+.debt-note .kop{display:inline}
+.debt-note b{color:var(--text);font-weight:600;white-space:nowrap}
+.debt-note{margin-right:76px}
