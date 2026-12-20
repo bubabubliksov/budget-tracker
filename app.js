@@ -21,6 +21,7 @@ const mny = n => { const t = nf.format(n), i = t.indexOf(','); return (i < 0 ? e
 /* «Пт, 11 декабря» — заглавная только первая буква */
 const dayLabel = d => { const t = d.toLocaleDateString('ru-RU', { weekday: 'short', day: 'numeric', month: 'long' }); return t.charAt(0).toUpperCase() + t.slice(1); };
 const kfmt = n => n >= 1e6 ? (n / 1e6).toFixed(1).replace('.', ',') + 'м' : n >= 1000 ? Math.round(n / 1000) + 'к' : String(Math.round(n));
+const ruPlural = (n, one, few, many) => { const a = Math.abs(n) % 100, b = a % 10; return a >= 11 && a <= 19 ? many : b === 1 ? one : b >= 2 && b <= 4 ? few : many; };
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const validColor = c => /^#[0-9a-f]{6}$/i.test(c || '') ? c : '#94a3b8';
 const tint = c => validColor(c) + '2e';
@@ -693,7 +694,7 @@ function renderWho() {
         <span style="text-align:right"><b style="font-size:18px">${mny(per)}</b><small style="display:block">за период</small></span></div>
       ${bar}
       <div class="row" style="margin-top:8px"><small class="sp">Всего за всё время</small><b>${mny(all)}</b></div>
-      ${cnt ? `<small class="muted">${cnt} операций</small>` : '<small class="muted">Пока нет трат</small>'}
+      ${cnt ? `<small class="muted">${cnt} ${ruPlural(cnt, 'операция', 'операции', 'операций')}</small>` : '<small class="muted">Пока нет трат</small>'}
     </button>`;
   }).join('');
   const sub = `<div class="hero-sum"><div class="hs-main"><small>Потрачено за период</small><b>${mny(periodTot)}</b></div>
@@ -743,7 +744,7 @@ function renderDebts() {
     const cnt = S.tx.filter(x => x.debtId === d.id).length;
     return `<section class="card"><div class="row"><span style="font-size:26px">${esc(d.icon || '🏦')}</span><b class="sp" style="font-size:18px">${esc(d.name)}</b><b style="font-size:18px">${init > 0 ? mny(rest) : '—'}</b></div>
       ${init > 0 ? `<div class="bar" style="height:12px;margin-top:10px"><i style="width:${pct}%"></i></div><div class="row" style="margin-top:6px"><small class="sp">Выплачено ${mny(paid)} из ${mny(init)}</small><small>${Math.round(pct)}%</small></div>${rest === 0 ? '<div class="pos" style="margin-top:6px">🎉 Долг закрыт!</div>' : ''}` : `<div class="hint">Остаток не указан — нажми «Изменить» и впиши, сколько осталось платить.${paid ? ' Уже внесено платежей: ' + mny(paid) : ''}</div>`}
-      ${charged ? `<div class="hint cred-hint">💳 Покупки этой картой: +${mny(charged)} · ${S.tx.filter(x => isCredit(x) && srcDebt(x.paySource) === d).length} шт. — уже в остатке</div>` : ''}
+      ${charged ? `<div class="cred-hint ${srcOfDebt(d.id) || ''}">💳 Покупки картой: +${mny(charged)} (${S.tx.filter(x => isCredit(x) && srcDebt(x.paySource) === d).length} шт.) — уже в остатке</div>` : ''}
       <div class="row" style="margin-top:12px;gap:8px"><button class="btn primary sp" data-act="debt-pay" data-id="${d.id}">+ Платёж</button><button class="btn" data-act="debt-edit" data-id="${d.id}">Изменить</button></div>
       ${cnt ? `<div class="hint">Платежей: ${cnt} · <a href="#" data-act="debt-hist" data-id="${d.id}" style="color:#6df09b">история</a></div>` : ''}</section>`;
   }).join('');
@@ -787,7 +788,7 @@ function renderMore() {
     ${it('m-demo', '🧪', 'Демо-данные', 'заменит все данные примером')}
     ${it('m-wipe', '🗑️', 'Стереть все данные', 'вернуть начальные списки')}
   </div></div>
-  <div class="hint" style="margin:14px 22px">Данные хранятся только на этом устройстве (localStorage). Скрыть или удалить кнопку: зажми её в быстром вводе или открой «Ещё» → «Кнопки».<br>Делай резервную копию — например, раз в неделю.<br>Бюджет v3.4 · ${S.tx.length} операций${S.migratedFrom ? `<br>Данные перенесены из v${S.migratedFrom}. Копия до переноса лежит на этом устройстве (ключ ${BK_KEY}).` : ''}</div>
+  <div class="hint" style="margin:14px 22px">Данные хранятся только на этом устройстве (localStorage). Скрыть или удалить кнопку: зажми её в быстром вводе или открой «Ещё» → «Кнопки».<br>Делай резервную копию — например, раз в неделю.<br>Бюджет v3.4.1 · ${S.tx.length} ${ruPlural(S.tx.length, 'операция', 'операции', 'операций')}${S.migratedFrom ? `<br>Данные перенесены из v${S.migratedFrom}. Копия до переноса лежит на этом устройстве (ключ ${BK_KEY}).` : ''}</div>
   <input type="file" id="restore-file" accept=".json,application/json" hidden>`;
 }
 
@@ -968,7 +969,7 @@ function paintSrc() {
   const el = $('#qa-src'); if (!el || !qa) return;
   const wi = item('what', qa.what);
   if (qa.type !== 'expense' || (wi && wi.debt)) { el.innerHTML = ''; return; }
-  el.innerHTML = `<div class="srcsel" role="radiogroup" aria-label="Чем оплатил"><span class="srcl">Оплата</span>${Object.keys(PAY_SRC).map(k => `<button type="button" role="radio" aria-checked="${qa.src === k}" class="${k} ${qa.src === k ? 'on' : ''}" data-act="qa-src" data-v="${k}">${k === 'general' ? '' : '💳 '}${PAY_SRC[k]}</button>`).join('')}</div>${qa.src !== 'general' ? `<div class="srchint">В кредит: не уменьшит остаток, добавит долг «${esc((srcDebt(qa.src) || { name: PAY_SRC[qa.src] }).name)}»</div>` : ''}`;
+  el.innerHTML = `<div class="srcsel" role="radiogroup" aria-label="Чем оплатил"><span class="srcl">Оплата</span>${Object.keys(PAY_SRC).map(k => `<button type="button" role="radio" aria-checked="${qa.src === k}" class="${k} ${qa.src === k ? 'on' : ''}" data-act="qa-src" data-v="${k}">${k === 'general' ? '' : '💳 '}${PAY_SRC[k]}</button>`).join('')}</div>${qa.src !== 'general' ? `<div class="srchint ${qa.src}">В кредит: не уменьшит остаток, добавит долг «${esc((srcDebt(qa.src) || { name: PAY_SRC[qa.src] }).name)}»</div>` : ''}`;
 }
 const tile = (act, id, n, on, extra = '') => `<button class="tile ${on ? 'on' : ''}" data-act="${act}" data-id="${esc(id)}" ${extra}${act === 'qa-what' || act === 'qa-inc' ? ` data-lp="${act === 'qa-inc' ? 'income' : 'what'}"` : ''}><span class="ti" style="background:${tint(n.color)}">${esc(dIcon(n))}</span><span class="tn">${esc(dName(n))}</span>${n.hint ? `<span class="th">${esc(n.hint)}</span>` : ''}</button>`;
 const addTile = (d, cls = 'tile') => `<button class="${cls} add" data-act="qa-add" data-d="${d}" aria-label="Добавить в список «${esc((DIMS[d] || { title: 'Долги' }).title)}»">${cls === 'wt' ? '<span class="wi">＋</span><span class="wn">Добавить</span>' : '<span class="ti">＋</span><span class="tn">Добавить</span>'}</button>`;
