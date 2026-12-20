@@ -43,6 +43,7 @@ const DIMS = {
 const DIM_ORDER = ['who', 'where', 'what'];
 const BK_KEY = 'budget-tracker-backup-pre-v3';
 const BK_INT = 'budget-tracker-backup-pre-v3.3';
+const BK_PAY = 'budget-tracker-backup-pre-v3.4';
 const mkItem = (id, name, icon, color, o) => Object.assign({ id, name, hint: '', icon, color }, o || {});
 
 /* ---------- storage ---------- */
@@ -177,7 +178,14 @@ function normalizeV3(d) {
   d.version = 3;
   normalizeHidden(d);
   seedInterest(d);
+  normalizePaySource(d);
   return patchFcMoto(d);
+}
+/* v3.4: у каждой траты есть источник оплаты. Старые → «general». Заметки «Сплит» НЕ конвертируем (чтобы не задвоить долг). */
+const needPaySource = d => Array.isArray(d && d.tx) && d.tx.some(x => x && x.type === 'expense' && !['general', 'split', 'ozon'].includes(x.paySource));
+function normalizePaySource(d) {
+  (d.tx || []).forEach(x => { if (x && x.type === 'expense' && !['general', 'split', 'ozon'].includes(x.paySource)) x.paySource = 'general'; });
+  return d;
 }
 /* v3.3: источник дохода «Проценты» для сверки остатка. Идемпотентно, ничего не удаляет и не переносит. */
 function seedInterest(d) {
@@ -300,6 +308,7 @@ function fromLegacy(d) {
   out.migratedFrom = Number(d.version) || 1;
   normalizeHidden(out);
   seedInterest(out);
+  normalizePaySource(out);
   return patchFcMoto(out);
 }
 function load() {
@@ -314,6 +323,7 @@ function load() {
       }
       const needInt = !old && d.dims && Array.isArray(d.dims.income) && !d.dims.income.some(x => x && (x.id === 'inc_interest' || stripEmoji(x.name).toLowerCase() === 'проценты'));
       if (needInt) { try { if (!localStorage.getItem(BK_INT)) localStorage.setItem(BK_INT, raw); } catch (e) { console.warn('backup failed', e); } }
+      if (!old && needPaySource(d)) { try { if (!localStorage.getItem(BK_PAY)) localStorage.setItem(BK_PAY, raw); } catch (e) { console.warn('backup failed', e); } }
       const s = migrate(d);
       try { const next = JSON.stringify(s); if (old || next !== raw) localStorage.setItem(KEY, next); } catch (e) { console.warn(e); }
       return s;
@@ -358,6 +368,23 @@ const lpCount = d => S.dims[d].filter(x => x.hidden).length;
 const nodeFor = (d, id) => (id && id !== '_none' && item(d, id)) || UNK;
 const account = id => S.accounts.find(a => a.id === id) || S.accounts[0];
 const debtPaid = id => round2(S.tx.filter(x => x.debtId === id).reduce((s, x) => s + x.amount, 0));
+/* v3.4: источник оплаты траты — «Общая» карта или кредитка (Сплит / Озон). Покупка в кредит — это трата (в аналитике),
+   но не уменьшает свои деньги, а увеличивает долг. Всё считается на лету из операций — правка/удаление не дают дрейфа. */
+const PAY_SRC = { general: 'Общая', split: 'Сплит', ozon: 'Озон' };
+const SRC_RE = { split: /сплит|split/i, ozon: /ozon|озон/i };
+function srcDebt(src) {
+  if (!SRC_RE[src]) return null;
+  return S.debts.find(d => d.id === 'd_' + src) || S.debts.find(d => SRC_RE[src].test(d.name || '')) || null;
+}
+function ensureSrcDebt(src) {
+  let d = srcDebt(src);
+  if (!d && SRC_RE[src]) { d = { id: 'd_' + src, name: src === 'split' ? 'Сплит' : 'Ozon', icon: src === 'split' ? '💳' : '📦', initial: 0 }; S.debts.push(d); }
+  return d;
+}
+const isCredit = x => !!(x && x.type === 'expense' && SRC_RE[x.paySource] && !isDebtTx(x));
+const srcOfDebt = id => Object.keys(SRC_RE).find(k => { const d = srcDebt(k); return d && d.id === id; }) || null;
+const debtCharged = id => { const k = srcOfDebt(id); return k ? round2(S.tx.filter(x => isCredit(x) && x.paySource === k).reduce((t, x) => t + x.amount, 0)) : 0; };
+const debtRest = d => round2((Number(d.initial) || 0) + debtCharged(d.id) - debtPaid(d.id));
 const cmpTx = (a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : (b.ts || 0) - (a.ts || 0);
 const lbl = n => n.name + (n.hint ? ` (${n.hint})` : '');
 function dimSum(d, id, from, to) {
@@ -404,7 +431,7 @@ function accBalance(id) {
   let b = Number(a.initial) || 0;
   S.tx.forEach(x => {
     if (x.type === 'income' && x.acc === id) b += x.amount;
-    else if (x.type === 'expense' && x.acc === id) b -= x.amount;
+    else if (x.type === 'expense' && x.acc === id && !isCredit(x)) b -= x.amount;
     else if (x.type === 'transfer') { if (x.acc === id) b -= x.amount; if (x.to === id) b += x.amount; }
   });
   return round2(b);
@@ -527,14 +554,15 @@ function renderHome() {
   DIM_ORDER.forEach(d => { if (ui.f[d] && !item(d, ui.f[d])) ui.f[d] = ''; });
   const ri = rangeInfo();
   const inRange = S.tx.filter(x => x.date >= ri.from && x.date <= ri.to);
-  let inc = 0, exp = 0;
-  inRange.forEach(x => { if (x.type === 'income') inc += x.amount; else if (x.type === 'expense') exp += x.amount; });
+  let inc = 0, exp = 0, cred = 0;
+  inRange.forEach(x => { if (x.type === 'income') inc += x.amount; else if (x.type === 'expense') { exp += x.amount; if (isCredit(x)) cred += x.amount; } });
+  cred = round2(cred);
   const list = inRange.filter(matchF).sort(cmpTx);
   const dd = donutDim(), data = groupData(list, dd), total = round2(data.reduce((s, d) => s + d.v, 0));
   const arrows = periodArrows();
-  const bal = round2(inc - exp);
+  const bal = round2(inc - (exp - cred));
   const sum = `<div class="hero-sum"><div class="hs-main"><small>Баланс периода</small><b>${bal < 0 ? '−' : ''}${mny(Math.abs(bal))}</b></div>
-    <div class="hs-row"><div><small>Доходы</small><b class="pos">${inc ? '+' : ''}${mny(inc)}</b></div><div><small>Расходы</small><b class="neg">${exp ? '−' : ''}${mny(exp)}</b></div></div></div>`;
+    <div class="hs-row"><div><small>Доходы</small><b class="pos">${inc ? '+' : ''}${mny(inc)}</b></div><div><small>Расходы</small><b class="neg">${exp ? '−' : ''}${mny(exp)}</b>${cred ? `<small class="cred-note">в т.ч. в кредит ${mny(cred)}</small>` : ''}</div></div></div>`;
   const sel = DIM_ORDER.map(d => `<select data-change="fdim" data-d="${d}" class="${ui.f[d] ? 'on' : ''}" aria-label="${DIMS[d].title}"><option value="">${DIMS[d].all}</option>${S.dims[d].map(c => `<option value="${c.id}" ${ui.f[d] === c.id ? 'selected' : ''}>${esc(c.icon + ' ' + c.name)}</option>`).join('')}</select>`).join('');
   const filters = periodFilters(ri, sel);
 
@@ -605,7 +633,7 @@ function txRow(x) {
   }
   const what = nodeFor('what', x.whatId), where = item('where', x.whereId);
   const sub = [where ? where.name : '', x.note, S.settings.showAccounts ? account(x.acc).name : ''].filter(Boolean).join(' · ');
-  return `<button class="tx" data-act="edit" data-id="${x.id}">${dot(what)}<span class="nm"><b>${esc(dName(what))}</b>${chip('who', x.whoId)}${isDebtTx(x) ? '<span class="dchip">🏦 долг</span>' : ''}<small>${esc(sub)}</small></span><span class="am">−${mny(x.amount)}</span></button>`;
+  return `<button class="tx" data-act="edit" data-id="${x.id}">${dot(what)}<span class="nm"><b>${esc(dName(what))}</b>${chip('who', x.whoId)}${isDebtTx(x) ? '<span class="dchip">🏦 долг</span>' : ''}${isCredit(x) ? `<span class="srcchip ${x.paySource}">💳 ${PAY_SRC[x.paySource]}</span>` : ''}<small>${esc(sub)}</small></span><span class="am">−${mny(x.amount)}</span></button>`;
 }
 
 /* ---- reports ---- */
@@ -709,12 +737,13 @@ function renderWhoDetail(ri, arrows) {
 function renderDebts() {
   let tot = 0, paidTot = 0;
   const cards = S.debts.map(d => {
-    const paid = debtPaid(d.id), init = Number(d.initial) || 0, rest = Math.max(0, round2(init - paid));
+    const paid = debtPaid(d.id), charged = debtCharged(d.id), init = round2((Number(d.initial) || 0) + charged), rest = Math.max(0, round2(init - paid));
     tot += rest; paidTot += paid;
-    const pct = init > 0 ? Math.min(100, paid / init * 100) : 0;
+    const pct = init > 0 ? Math.max(0, Math.min(100, paid / init * 100)) : 0;
     const cnt = S.tx.filter(x => x.debtId === d.id).length;
     return `<section class="card"><div class="row"><span style="font-size:26px">${esc(d.icon || '🏦')}</span><b class="sp" style="font-size:18px">${esc(d.name)}</b><b style="font-size:18px">${init > 0 ? mny(rest) : '—'}</b></div>
       ${init > 0 ? `<div class="bar" style="height:12px;margin-top:10px"><i style="width:${pct}%"></i></div><div class="row" style="margin-top:6px"><small class="sp">Выплачено ${mny(paid)} из ${mny(init)}</small><small>${Math.round(pct)}%</small></div>${rest === 0 ? '<div class="pos" style="margin-top:6px">🎉 Долг закрыт!</div>' : ''}` : `<div class="hint">Остаток не указан — нажми «Изменить» и впиши, сколько осталось платить.${paid ? ' Уже внесено платежей: ' + mny(paid) : ''}</div>`}
+      ${charged ? `<div class="hint cred-hint">💳 Покупки этой картой: +${mny(charged)} · ${S.tx.filter(x => isCredit(x) && srcDebt(x.paySource) === d).length} шт. — уже в остатке</div>` : ''}
       <div class="row" style="margin-top:12px;gap:8px"><button class="btn primary sp" data-act="debt-pay" data-id="${d.id}">+ Платёж</button><button class="btn" data-act="debt-edit" data-id="${d.id}">Изменить</button></div>
       ${cnt ? `<div class="hint">Платежей: ${cnt} · <a href="#" data-act="debt-hist" data-id="${d.id}" style="color:#6df09b">история</a></div>` : ''}</section>`;
   }).join('');
@@ -758,7 +787,7 @@ function renderMore() {
     ${it('m-demo', '🧪', 'Демо-данные', 'заменит все данные примером')}
     ${it('m-wipe', '🗑️', 'Стереть все данные', 'вернуть начальные списки')}
   </div></div>
-  <div class="hint" style="margin:14px 22px">Данные хранятся только на этом устройстве (localStorage). Скрыть или удалить кнопку: зажми её в быстром вводе или открой «Ещё» → «Кнопки».<br>Делай резервную копию — например, раз в неделю.<br>Бюджет v3.3.0 · ${S.tx.length} операций${S.migratedFrom ? `<br>Данные перенесены из v${S.migratedFrom}. Копия до переноса лежит на этом устройстве (ключ ${BK_KEY}).` : ''}</div>
+  <div class="hint" style="margin:14px 22px">Данные хранятся только на этом устройстве (localStorage). Скрыть или удалить кнопку: зажми её в быстром вводе или открой «Ещё» → «Кнопки».<br>Делай резервную копию — например, раз в неделю.<br>Бюджет v3.4 · ${S.tx.length} операций${S.migratedFrom ? `<br>Данные перенесены из v${S.migratedFrom}. Копия до переноса лежит на этом устройстве (ключ ${BK_KEY}).` : ''}</div>
   <input type="file" id="restore-file" accept=".json,application/json" hidden>`;
 }
 
@@ -863,8 +892,8 @@ function syncViewport() {
 function openQA(o = {}) {
   const t = o.edit;
   const who0 = firstVisibleWho();
-  qa = t ? { mode: 'edit', id: t.id, ts: t.ts, type: t.type, amount: String(t.amount), who: t.whoId || null, where: t.whereId || null, what: t.whatId || null, inc: t.incId || null, debtId: t.debtId || null, date: t.date, note: t.note || '', acc: t.acc, to: t.to || null }
-    : { mode: 'new', type: o.type || 'expense', amount: o.amount ? String(o.amount) : '', who: o.who || who0, where: o.where || null, what: o.what || null, inc: null, debtId: o.debtId || null, date: iso(new Date()), note: '', acc: null, to: null };
+  qa = t ? { mode: 'edit', id: t.id, ts: t.ts, type: t.type, amount: String(t.amount), who: t.whoId || null, where: t.whereId || null, what: t.whatId || null, inc: t.incId || null, debtId: t.debtId || null, src: t.type === 'expense' && SRC_RE[t.paySource] ? t.paySource : 'general', date: t.date, note: t.note || '', acc: t.acc, to: t.to || null }
+    : { mode: 'new', type: o.type || 'expense', amount: o.amount ? String(o.amount) : '', who: o.who || who0, where: o.where || null, what: o.what || null, inc: null, debtId: o.debtId || null, src: 'general', date: iso(new Date()), note: '', acc: null, to: null };
   if (qa.type === 'transfer' && !qa.to) setTransferDefaults();
   mini = null;
   const tt = $('#toast'); if (tt) tt.classList.remove('show');
@@ -882,7 +911,7 @@ function openQA(o = {}) {
     <div class="qa-top"><button class="x" data-act="qa-close" aria-label="Закрыть">✕</button><div class="seg" id="qa-tabs"></div><button class="x" id="qa-del" data-act="qa-del" aria-label="Удалить">🗑</button></div>
     ${amt}
     <div class="qa-scroll">
-      <div class="qa-meta"><div class="chips" id="qa-chips"></div></div>
+      <div class="qa-meta"><div class="chips" id="qa-chips"></div><div id="qa-src"></div></div>
       <div id="qa-body"></div>
       <div class="qa-meta" style="padding-bottom:12px"><input class="input note" id="qa-note" placeholder="Заметка (необязательно)" maxlength="200" enterkeyhint="done"></div>
     </div>
@@ -931,8 +960,15 @@ function updateQA() {
     chips += `<label class="chip ${qa.acc ? 'on' : ''}">👛 ${qa.acc ? esc(account(qa.acc).name) : 'Счёт: авто'}<select data-change="qa-acc"><option value="">Авто</option>${S.accounts.map(a => `<option value="${a.id}" ${qa.acc === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>`;
   }
   $('#qa-chips').innerHTML = chips;
+  paintSrc();
   $('#qa-body').innerHTML = qaBody();
   if (scr) scr.scrollTop = st;
+}
+function paintSrc() {
+  const el = $('#qa-src'); if (!el || !qa) return;
+  const wi = item('what', qa.what);
+  if (qa.type !== 'expense' || (wi && wi.debt)) { el.innerHTML = ''; return; }
+  el.innerHTML = `<div class="srcsel" role="radiogroup" aria-label="Чем оплатил"><span class="srcl">Оплата</span>${Object.keys(PAY_SRC).map(k => `<button type="button" role="radio" aria-checked="${qa.src === k}" class="${k} ${qa.src === k ? 'on' : ''}" data-act="qa-src" data-v="${k}">${k === 'general' ? '' : '💳 '}${PAY_SRC[k]}</button>`).join('')}</div>${qa.src !== 'general' ? `<div class="srchint">В кредит: не уменьшит остаток, добавит долг «${esc((srcDebt(qa.src) || { name: PAY_SRC[qa.src] }).name)}»</div>` : ''}`;
 }
 const tile = (act, id, n, on, extra = '') => `<button class="tile ${on ? 'on' : ''}" data-act="${act}" data-id="${esc(id)}" ${extra}${act === 'qa-what' || act === 'qa-inc' ? ` data-lp="${act === 'qa-inc' ? 'income' : 'what'}"` : ''}><span class="ti" style="background:${tint(n.color)}">${esc(dIcon(n))}</span><span class="tn">${esc(dName(n))}</span>${n.hint ? `<span class="th">${esc(n.hint)}</span>` : ''}</button>`;
 const addTile = (d, cls = 'tile') => `<button class="${cls} add" data-act="qa-add" data-d="${d}" aria-label="Добавить в список «${esc((DIMS[d] || { title: 'Долги' }).title)}»">${cls === 'wt' ? '<span class="wi">＋</span><span class="wn">Добавить</span>' : '<span class="ti">＋</span><span class="tn">Добавить</span>'}</button>`;
@@ -977,6 +1013,8 @@ function qaSave() {
     const acc = S.settings.showAccounts ? (qa.acc || wi.acc || 'main') : 'main';
     tx = { type: 'expense', date: qa.date, amount, whoId, whereId, whatId: wi.id, acc: S.accounts.some(a => a.id === acc) ? acc : 'main', note: qa.note };
     if (wi.debt) tx.debtId = qa.debtId;
+    tx.paySource = !wi.debt && SRC_RE[qa.src] ? qa.src : 'general';
+    if (tx.paySource !== 'general') ensureSrcDebt(tx.paySource);
   }
   if (qa.mode === 'edit') {
     const i = S.tx.findIndex(x => x.id === qa.id);
@@ -1329,7 +1367,7 @@ function budgetsSheet() {
 /* ---------- debts ---------- */
 function debtSheet(id) {
   const d = id ? S.debts.find(x => x.id === id) : { name: '', icon: '🏦', initial: 0 };
-  const paid = id ? debtPaid(id) : 0, rest = id ? Math.max(0, round2((Number(d.initial) || 0) - paid)) : 0;
+  const paid = id ? debtPaid(id) : 0, rest = id ? Math.max(0, debtRest(d)) : 0;
   const fn = () => ({
     title: id ? d.name : 'Новый долг',
     html: `<label class="f">Название</label><input class="input" id="db-name" value="${esc(d.name)}" maxlength="40" placeholder="Например: Кредитка">
@@ -1446,7 +1484,7 @@ function impSetup(text, enc, name) {
     const hs = first.map(h => String(h).toLowerCase().trim());
     const ix = n => hs.indexOf(n);
     if (ix('на_кого') >= 0 && ix('где') >= 0 && ix('на_что') >= 0 && ix('дата') >= 0 && ix('сумма') >= 0) {
-      imp.own = { date: ix('дата'), amount: ix('сумма'), who: ix('на_кого'), where: ix('где'), what: ix('на_что'), note: ix('заметка') };
+      imp.own = { date: ix('дата'), amount: ix('сумма'), who: ix('на_кого'), where: ix('где'), what: ix('на_что'), note: ix('заметка'), src: ix('источник') };
       imp.header = true;
     }
   }
@@ -1493,7 +1531,8 @@ function ownItems() {
     } else if (where === 'Доход' || (!who && a > 0)) {
       it = { date, type: 'income', amount, incId: ownEnsure(dims, 'income', what, created), note, who, where, what };
     } else {
-      it = { date, type: 'expense', amount, whoId: who ? ownEnsure(dims, 'who', who, created) : (findNamed(dims, 'who', 'Я') || dims.who[0]).id, whereId: ownEnsure(dims, 'where', where, created), whatId: ownEnsure(dims, 'what', what, created), note, who, where, what };
+      const sv = cell(r, o.src).toLowerCase(), src = /сплит|split/.test(sv) ? 'split' : /озон|ozon/.test(sv) ? 'ozon' : 'general';
+      it = { date, type: 'expense', src, amount, whoId: who ? ownEnsure(dims, 'who', who, created) : (findNamed(dims, 'who', 'Я') || dims.who[0]).id, whereId: ownEnsure(dims, 'where', where, created), whatId: ownEnsure(dims, 'what', what, created), note, who, where, what };
     }
     const key = ownKey(it); it.dup = dupSet.has(key); if (it.dup) dup++;
     items.push(it);
@@ -1575,14 +1614,14 @@ function download(name, text, mime) {
 }
 function csvText() {
   const q = v => { v = String(v ?? ''); return /[";\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
-  const rows = [['дата', 'сумма', 'на_кого', 'где', 'на_что', 'заметка']];
+  const rows = [['дата', 'сумма', 'на_кого', 'где', 'на_что', 'заметка', 'источник']];
   [...S.tx].sort(cmpTx).forEach(x => {
     const date = x.date.split('-').reverse().join('.');
     let who = '', where = '', what = '', sum;
     if (x.type === 'expense') { who = nodeFor('who', x.whoId).name; where = nodeFor('where', x.whereId).name; what = nodeFor('what', x.whatId).name; sum = -x.amount; }
     else if (x.type === 'income') { what = nodeFor('income', x.incId).name; where = 'Доход'; sum = x.amount; }
     else { where = 'Между счетами'; what = `${account(x.acc).name} → ${account(x.to).name}`; sum = x.amount; }
-    rows.push([date, String(sum).replace('.', ','), who, where, what, x.note || '']);
+    rows.push([date, String(sum).replace('.', ','), who, where, what, x.note || '', x.type === 'expense' && !isDebtTx(x) ? PAY_SRC[isCredit(x) ? x.paySource : 'general'] : '']);
   });
   return '\uFEFF' + rows.map(r => r.map(q).join(';')).join('\r\n');
 }
@@ -1650,7 +1689,7 @@ function loadDemo() {
   }
   S.tx = tx;
   const targets = { d_ozon: 28000, d_split: 16000 };
-  S.debts.forEach(d => { d.initial = targets[d.id] + debtPaid(d.id); });
+  S.debts.forEach(d => { d.initial = targets[d.id] + debtPaid(d.id) - debtCharged(d.id); });
   S.budgets = { 'where:where_shops': 28000, 'where:where_market': 15000, 'who:who_wife': 20000, 'where:where_bills': 32000 };
   ui.period = 'month'; ui.anchor = iso(new Date()); ui.f = { who: '', where: '', what: '' }; ui.order = ['who', 'where', 'what'];
   save();
@@ -1690,6 +1729,7 @@ function act(a, el) {
       qa.debtId = null; qaSave(); break;
     }
     case 'qa-debt': qa.debtId = id; qaSave(); break;
+    case 'qa-src': qa.src = PAY_SRC[el.dataset.v] ? el.dataset.v : 'general'; paintSrc(); break;
     case 'qa-back': qa.what = null; qa.debtId = null; updateQA(); break;
     case 'qa-inc': qa.inc = id; qaSave(); break;
     case 'qa-add': openMini(d); break;
@@ -1812,12 +1852,12 @@ function act(a, el) {
           const o = { id: uid() + k, ts: Date.now() + k, type: i.type, date: i.date, amount: i.amount, acc: i.type === 'transfer' ? i.acc : 'main', note: i.note };
           if (i.type === 'transfer') o.to = i.to;
           else if (i.type === 'income') o.incId = i.incId;
-          else { o.whoId = i.whoId; o.whereId = i.whereId; o.whatId = i.whatId; }
+          else { o.whoId = i.whoId; o.whereId = i.whereId; o.whatId = i.whatId; o.paySource = 'general'; if (i.src && i.src !== 'general' && !isDebtTx(o)) { o.paySource = i.src; ensureSrcDebt(i.src); } }
           S.tx.push(o);
         });
       } else use.forEach((i, k) => {
         const o = { id: uid() + k, ts: Date.now() + k, type: i.type, date: i.date, amount: i.amount, acc: 'main', note: i.note };
-        if (i.type === 'income') o.incId = i.incId; else { o.whoId = 'who_me'; o.whereId = i.whereId; o.whatId = i.whatId; }
+        if (i.type === 'income') o.incId = i.incId; else { o.whoId = 'who_me'; o.whereId = i.whereId; o.whatId = i.whatId; o.paySource = 'general'; }
         S.tx.push(o);
       });
       if (use.length) { ui.period = 'month'; ui.anchor = use.map(i => i.date).sort().pop(); ui.f = { who: '', where: '', what: '' }; }
@@ -1838,14 +1878,15 @@ function act(a, el) {
       if (!name) { toast('Введи название'); break; }
       const icon = val('#db-icon').trim() || '🏦', restV = Math.max(0, parseAmount(val('#db-rest')) || 0);
       const cur = f.debtId ? S.debts.find(x => x.id === f.debtId) : null;
-      if (cur) { cur.name = name; cur.icon = icon; cur.initial = round2(restV + debtPaid(cur.id)); }
+      if (cur) { cur.name = name; cur.icon = icon; cur.initial = round2(restV + debtPaid(cur.id) - debtCharged(cur.id)); }
       else S.debts.push({ id: 'd_' + uid(), name, icon, initial: restV });
       save(); popSheet(); break;
     }
     case 'db-del': {
       const f = sheetStack[sheetStack.length - 1], dd = S.debts.find(x => x.id === f.debtId); if (!dd) break;
       if (!confirm(`Удалить долг «${dd.name}»? Платежи останутся в операциях как обычные расходы.`)) break;
-      S.tx.forEach(x => { if (x.debtId === dd.id) delete x.debtId; });
+      const dsrc = srcOfDebt(dd.id);
+      S.tx.forEach(x => { if (x.debtId === dd.id) delete x.debtId; if (dsrc && isCredit(x) && x.paySource === dsrc) x.paySource = 'general'; });
       S.debts = S.debts.filter(x => x.id !== dd.id); save(); popSheet(); break;
     }
   }
