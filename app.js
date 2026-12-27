@@ -609,7 +609,7 @@ function renderHome() {
   if (shown.length) html += '</div>';
   const more = list.length > shown.length ? `<div class="pad"><button class="btn block" data-act="more-tx">Показать ещё (${list.length - shown.length})</button></div>` : '';
   const listHead = `<div class="pad" style="padding-bottom:0"><h3 style="margin:8px 4px 0;font-size:17px">Операции <small>${list.length}</small></h3></div>`;
-  return hero(esc(ri.label), sum, arrows) + accs + filters + whoStrip(ri) + donutCard + listHead + (html || '<div class="empty">Пока пусто</div>') + more;
+  return hero(esc(ri.label), sum, arrows) + accs + filters + whoStrip(ri) + donutCard + listHead + (html || (S.tx.length ? '<div class="empty">Пока пусто</div>' : '')) + more;
 }
 
 /* полоса «На кого» — только если донат сейчас режет не по «На кого» */
@@ -671,7 +671,7 @@ function renderReports() {
   const totLim = withSp.reduce((s, r) => s + r.lim, 0), totSp = withSp.reduce((s, r) => s + r.sp, 0);
   const brows = withSp.map(r => {
     const p = r.sp / r.lim * 100;
-    return `<div style="padding:8px 0"><div class="row"><span>${esc(r.n.icon)} ${esc(r.n.name)} <small class="muted">· ${DIMS[r.d].title}</small></span><span class="sp"></span><b class="${r.sp > r.lim ? 'neg' : ''}">${mny(r.sp)}</b><small>/ ${mny(r.lim)}</small></div><div class="bar"><i class="${p > 100 ? 'over' : p > 80 ? 'warn' : ''}" style="width:${Math.min(100, p)}%"></i></div><small>${r.sp > r.lim ? 'Перебор ' + mny(r.sp - r.lim) : 'Осталось ' + mny(r.lim - r.sp)}</small></div>`;
+    return `<div style="padding:8px 0"><div class="row lim-row"><span class="lim-name">${esc(r.n.icon)} ${esc(r.n.name)} <small class="muted">· ${DIMS[r.d].title}</small></span><span class="lim-val"><b class="${r.sp > r.lim ? 'neg' : ''}">${mny(r.sp)}</b> <small>/ ${mny(r.lim)}</small></span></div><div class="bar"><i class="${p > 100 ? 'over' : p > 80 ? 'warn' : ''}" style="width:${Math.min(100, p)}%"></i></div><small>${r.sp > r.lim ? 'Перебор ' + mny(r.sp - r.lim) : 'Осталось ' + mny(r.lim - r.sp)}</small></div>`;
   }).join('');
   const budget = `<section class="card"><div class="row"><h3 class="sp" style="margin:0">Лимиты на месяц</h3><button class="btn sm" data-act="budgets">Настроить</button></div>
     ${withSp.length ? `<div class="hint">Лимиты независимы: суммировать их не нужно. По каждому — потрачено / лимит.</div>${brows}` : '<div class="hint">Лимиты не заданы. Можно задать по любому пункту «На кого», «Где» или «На что» — появятся полоски прогресса.</div>'}</section>`;
@@ -788,7 +788,7 @@ function renderMore() {
     ${it('m-demo', '🧪', 'Демо-данные', 'заменит все данные примером')}
     ${it('m-wipe', '🗑️', 'Стереть все данные', 'вернуть начальные списки')}
   </div></div>
-  <div class="hint" style="margin:14px 22px">Данные хранятся только на этом устройстве (localStorage). Скрыть или удалить кнопку: зажми её в быстром вводе или открой «Ещё» → «Кнопки».<br>Делай резервную копию — например, раз в неделю.<br>Бюджет v3.4.1 · ${S.tx.length} ${ruPlural(S.tx.length, 'операция', 'операции', 'операций')}${S.migratedFrom ? `<br>Данные перенесены из v${S.migratedFrom}. Копия до переноса лежит на этом устройстве (ключ ${BK_KEY}).` : ''}</div>
+  <div class="hint" style="margin:14px 22px">Данные хранятся только на этом устройстве (localStorage). Скрыть или удалить кнопку: зажми её в быстром вводе или открой «Ещё» → «Кнопки».<br>Делай резервную копию — например, раз в неделю.<br>Бюджет v3.4.2 · ${S.tx.length} ${ruPlural(S.tx.length, 'операция', 'операции', 'операций')}${S.migratedFrom ? `<br>Данные перенесены из v${S.migratedFrom}. Копия до переноса лежит на этом устройстве (ключ ${BK_KEY}).` : ''}</div>
   <input type="file" id="restore-file" accept=".json,application/json" hidden>`;
 }
 

@@ -371,3 +371,15 @@ body.qa-open #toast{bottom:calc(30px + var(--sb) + var(--kb, 0px))}
 .cred-hint{margin:10px 0 0;padding:8px 11px;border-radius:12px;background:var(--card2);border:1px solid var(--line);font-size:12.5px;line-height:1.35;color:var(--text);font-variant-numeric:tabular-nums}
 .cred-hint.split{background:#a855f718;border-color:#c084fc38;color:#e9d5ff}
 .cred-hint.ozon{background:#3b82f618;border-color:#60a5fa38;color:#dbeafe}
+
+/* ---------- polish 2026-12-27 ---------- */
+/* быстрый ввод: «Сегодня / Вчера / Дата / Счёт» помещаются в одну строку на экране 390px */
+#qa-chips{gap:6px}
+#qa-chips .chip{padding:0 11px}
+@media (max-width:374px){#qa-chips{gap:5px}#qa-chips .chip{padding:0 9px;font-size:14px}}
+/* лимиты: суммы не переносятся, длинное название переносится само */
+.lim-row{align-items:baseline;gap:8px}
+.lim-name{flex:1 1 auto;min-width:0;line-height:1.25}
+.lim-name small{white-space:nowrap}
+.lim-val{flex:0 0 auto;white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}
+.lim-val b{font-variant-numeric:tabular-nums}
